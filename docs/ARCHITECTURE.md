@@ -1,6 +1,6 @@
 # Nexus AI IDE — Architecture
 
-**Version:** 0.2 (Selectable Supervisor Architecture) | **Date:** 2026-12-26  
+**Version:** 0.3 (Selectable Supervisor + Hybrid Express.js Backend) | **Date:** 2026-12-26  
 **Language:** JavaScript (ESM) with JSDoc + Runtime Schema Validation (Zod)
 
 ---
@@ -8,10 +8,13 @@
 ## 1. High-Level Target System Architecture (Phase 3+)
 
 ```text
-Electron Renderer (React + Vite + Tailwind + Monaco Editor + xterm.js)
-  │  (contextIsolation=true, sandbox=true, nodeIntegration=false, strict CSP)
-  ▼  narrow, validated IPC via contextBridge (named ops + workspaceId + bounded payloads)
-Electron Main Process / Privileged Core
+Electron Renderer (React.js + Vite + Tailwind CSS + Monaco Editor + Xterm.js)
+  ├── narrow, validated Electron IPC via contextBridge
+  │     (privileged desktop ops: native dialogs, safeStorage, window/app lifecycle)
+  └── local loopback Express.js REST API + SSE / Socket.IO (127.0.0.1 only — Phase 3+)
+        (per-launch auth token, strict Origin/Host check, Zod validation; no raw fs/shell/tokens)
+  ▼
+Transport-Independent Node.js Core (packages/core + packages/providers)
   ├── WorkspaceService + ContextService + FileWatcher (Chokidar)
   ├── ProviderManager
   │   ├── Selectable Supervisor (1 active at a time)
@@ -142,7 +145,8 @@ tests/
 
 ## 5. Technology Stack & Windows Native-Addon Strategy (Phase 3+)
 
-- **UI / Desktop:** Electron, React, Vite, Tailwind CSS, Monaco Editor, Zustand, Chokidar, xterm.js, Vitest, Playwright/Electron, Electron Builder.
+- **Finalized Technology Stack:** Electron.js, React.js, Tailwind CSS, Node.js, **Express.js** (scheduled Phase 3), **SQLite**, **Socket.IO or Server-Sent Events (SSE)**, Monaco Editor, Xterm.js, JavaScript (plus Vite, Zustand, Chokidar, Zod, Vitest, Playwright/Electron, Electron Builder).
+- **Hybrid Backend Separation (Phase 3+):** Express.js serves modular REST APIs + live event streaming (SSE/Socket.IO) strictly bound to `127.0.0.1` with per-launch authorization and strict origin/CORS checks. Electron IPC handles privileged desktop operations (native dialogs, `safeStorage`, window/app lifecycle). Neither exposes unrestricted filesystem, credential, or terminal endpoints. Phase 2 keeps `packages/core/` completely transport-independent so both IPC and Express call the same orchestrator and verification services.
 - **SQLite Strategy (mitigates missing MSVC Build Tools / Python):**
   - Evaluate Node 26's built-in `node:sqlite` (zero native build) vs maintained prebuilt Electron-ABI-compatible SQLite package during Phase 3/7 setup before adding `node-gyp` dependencies.
 - **Terminal PTY Strategy (Phase 10):**

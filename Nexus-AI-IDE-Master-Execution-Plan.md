@@ -1,8 +1,8 @@
 # Nexus AI IDE — Master Execution Plan
 
-**Version:** 1.1 | **Date:** 26 December 2026 | **Owner:** Darshan Agrawal  
+**Version:** 1.2 | **Date:** 26 December 2026 | **Owner:** Darshan Agrawal  
 **Target:** Windows-first, local-first desktop IDE for subscription-powered multi-agent software development  
-**Status:** Multi-provider agent architecture finalized (v1.1): selectable primary Supervisor (**ChatGPT**, **Google Gemini**, or **Claude** — one active at a time) + fixed Developer Agent (**Google Antigravity**). Phase 1 live-verified ChatGPT and Antigravity integration; Gemini and Claude Supervisor adapters are scheduled for later phases.
+**Status:** Architecture finalized (v1.2): selectable primary Supervisor (**ChatGPT**, **Google Gemini**, or **Claude** — one active at a time), fixed Developer Agent (**Google Antigravity**), and hybrid **Electron IPC + loopback Express.js** backend (scheduled Phase 3; Phase 2 remains transport-independent). Phase 1 live-verified ChatGPT and Antigravity integration.
 
 ## 0. Direct instructions to the implementing coding agent
 
@@ -115,9 +115,13 @@ Providers must not import UI modules or read cross-project state. Never invent u
 ## 2. Architecture
 
 ```
-Electron renderer (React + Vite + Tailwind + Monaco)
-  | narrow, validated IPC via contextBridge
-Electron main / privileged core
+Electron renderer (React + Vite + Tailwind + Monaco + Xterm.js)
+  |-- narrow, validated Electron IPC via contextBridge
+  |     (privileged desktop ops: native dialogs, safeStorage, window/app lifecycle)
+  |-- local loopback Express.js REST API + SSE / Socket.IO stream (127.0.0.1 only)
+  |     (per-launch auth token, strict Origin/Host check, Zod validation; Phase 3+)
+  v
+Transport-independent Node.js core (packages/core + packages/providers)
   |-- WorkspaceService + ContextService + FileWatcher
   |-- ProviderManager
   |   |-- Selectable Supervisor (1 active at a time)
@@ -143,7 +147,9 @@ Keep project source local by default; relevant approved snippets and evidence ar
 
 ## 3. Technology stack and proposed repository layout
 
-Use Electron, React, Vite, Tailwind CSS, JavaScript, Monaco Editor, Zustand, Node.js, SQLite (select a maintained library compatible with Electron's packaged native ABI), Chokidar, xterm.js, node-pty (verify native build and Windows support), simple-git or documented Git subprocesses, a runtime schema validator such as Zod, Vitest, Playwright/Electron testing, Electron Builder. Select supported versions and lock dependencies after environment discovery. No cloud server, MongoDB, Python, Redis, or Express is required for V1. A custom state machine is preferred over adding a large agent framework before evidence of need.
+Finalized technology stack (JavaScript, not TypeScript): **Electron.js**, **React.js**, **Tailwind CSS**, **Node.js**, **Express.js**, **SQLite** (select a maintained library compatible with Electron's packaged native ABI), **Socket.IO or Server-Sent Events (SSE)**, **Monaco Editor**, **Xterm.js**, and **JavaScript**. Supporting tools: Vite, Zustand, Chokidar, node-pty (verify native build and Windows support), simple-git or documented Git subprocesses, Zod, Vitest, Playwright/Electron testing, Electron Builder.
+
+Use a **hybrid backend architecture** starting in **Phase 3**: Express.js provides modular local REST APIs (with SSE or Socket.IO for live event streaming), while Electron IPC handles privileged desktop-specific operations (native file dialogs, `safeStorage` credential access, window/app lifecycle). Any local Express server must bind strictly to loopback (`127.0.0.1`), enforce per-launch local authorization, validate every request body/param, prevent unauthorized cross-origin access, and **never** expose unrestricted filesystem access, credentials, or arbitrary terminal execution. Keep **Phase 2** focused on the reusable, transport-independent orchestration engine under `packages/core`. No cloud server, MongoDB, Python, or Redis is required for V1. A custom state machine is preferred over adding a large agent framework before evidence of need.
 
 ```
 nexus-ai-ide/
@@ -365,7 +371,7 @@ Every phase has a verifiable exit gate. Stop when a gate fails; document the exa
 | 0 — Discovery and specification | Inspect repo, OS, Node, Git, available Antigravity CLI and official docs; verify ChatGPT OAuth eligibility route, Google plan/runtime, sandbox/ACP capabilities; prepare decision and threat model | Current integration evidence, documented prerequisites, no secret collection, clear go/no-go and optional Gemini status |
 | 1 — Subscription POC | Small Node.js CLI/harness; validate ChatGPT SIWC sign-in + streaming inference and Antigravity official login + one bounded local task; explicit no paid fallback | Actual owner login, eligible inference and real file generation proven; provider/task IDs redacted; workspace restriction and quota behavior documented; no mock claims |
 | 2 — End-to-end dual-agent POC | ChatGPT (first validated Supervisor) proposes JSON task, Antigravity writes test fixture in disposable workspace, local diff, review, correction round and next task; persisted run journal; cancel | At least 2 sequential tasks complete with no manual prompt transfer/GitHub push; actual tests pass; injected review failure triggers bounded correction; stop works |
-| 3 — Desktop foundation | Electron/Vite/React/Tailwind scaffolding, original layout, secure preload/IPC, settings, mock mode | Launch on Windows target (or record unresolved Windows validation), security defaults tested; no direct renderer fs/token access |
+| 3 — Desktop & Express.js foundation | Electron/Vite/React/Tailwind shell, original layout, secure preload/IPC, loopback-only Express.js REST API + SSE/Socket.IO stream (local auth token, strict CORS/Origin check, Zod validation), settings, mock mode | Launch on Windows target, IPC security defaults and Express loopback/auth/CORS tests pass; no direct renderer fs/token access or unrestricted Express endpoints |
 | 4 — Workspace/editor | Open folder, recent projects, explorer, lazy tree, Monaco tabs, save, unsaved warning, file watcher, diff | Files accurately load/save, external changes detected, path escapes rejected; protect user edits |
 | 5 — Provider connections, Supervisor selector and chat | Supervisor selector UI (ChatGPT, Gemini, Claude; one active; unvalidated providers marked unavailable), fixed Antigravity Developer display, ChatGPT OAuth UI + streaming chat, Antigravity connect/detect, project conversations, disconnect | Verified live roundtrip from desktop with plan approval and valid auth; status, models, capabilities, usage shown truthfully; mock/unavailable UI clearly labeled |
 | 6 — Provider tool and event bridge | Workspace context tools, official Antigravity adapter, streamed events, task-specific sessions, permission integration, cancellation | Real bounded task with event stream, actual local diff and canceled-task recovery; unsupported operations disabled |

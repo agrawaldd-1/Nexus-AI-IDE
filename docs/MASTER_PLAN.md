@@ -1,9 +1,9 @@
 # Nexus AI IDE — Master Plan Index
 
 **Canonical Specification:** [Nexus-AI-IDE-Master-Execution-Plan.md](../Nexus-AI-IDE-Master-Execution-Plan.md)  
-**Version:** 1.1 | **Date:** 26 December 2026 | **Owner:** Darshan Agrawal  
+**Version:** 1.2 | **Date:** 26 December 2026 | **Owner:** Darshan Agrawal  
 **Target:** Windows-first, local-first desktop IDE for subscription-powered multi-agent software development  
-**Current Status:** Phase 1 completed & live-verified on `feature/phase-1-subscription-integration`; architecture updated to v1.1 (selectable Supervisor + fixed Antigravity Developer). Awaiting owner review before merge/push or Phase 2.
+**Current Status:** Phase 2 in progress on `feature/phase-2-autonomous-orchestration` (from reconciled baseline `f568489`). Architecture v1.2 includes hybrid Electron IPC + loopback Express.js backend scheduled for Phase 3.
 
 > [!NOTE]
 > This file is a concise pointer and roadmap tracker. The complete, authoritative specification remains in the root [Nexus-AI-IDE-Master-Execution-Plan.md](../Nexus-AI-IDE-Master-Execution-Plan.md) to avoid content drift.
@@ -34,8 +34,8 @@ Replace manual prompt transfers and GitHub-push review loops with a local-first 
 |---|---|---|---|
 | **0** | Discovery and specification | Current integration evidence, prerequisites, threat model, go/no-go verdict, Gemini status | **Completed** (2026-12-26) |
 | **1** | Subscription POC | Pure Node.js harness proving real ChatGPT SIWC sign-in/inference + Antigravity bounded local task, no paid fallback | **Completed** (2026-12-26) |
-| **2** | End-to-end dual-agent POC | 2 sequential tasks between ChatGPT (first validated Supervisor) and Antigravity with local diff, review, correction loop, cancel | **Awaiting Approval** |
-| **3** | Desktop foundation | Electron + Vite + React + Tailwind shell, secure preload/IPC, settings, mock mode | Not Started |
+| **2** | End-to-end dual-agent POC | Transport-independent orchestrator: 2 sequential tasks between ChatGPT (first validated Supervisor) and Antigravity with local diff, review, correction loop, cancel | **In Progress** |
+| **3** | Desktop & Express.js foundation | Electron + Vite + React + Tailwind shell, secure preload/IPC, loopback-only Express.js REST API + SSE/Socket.IO stream, local auth/CORS, settings, mock mode | Not Started |
 | **4** | Workspace and editor | Folder open, explorer, Monaco tabs, save, watcher, diff, path-escape protection | Not Started |
 | **5** | Provider connections, Supervisor selector and chat | Selector UI (ChatGPT/Gemini/Claude, one active; unvalidated marked unavailable), fixed Antigravity display, SIWC UI + chat | Not Started |
 | **6** | Provider tool and event bridge | Context tools, Antigravity adapter/ACP evaluation, event stream, cancellation | Not Started |

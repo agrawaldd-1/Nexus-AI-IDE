@@ -77,3 +77,11 @@ All Phase 0 decisions recorded on **2026-12-26**.
   4. Enforce official-only integrations: ChatGPT (SIWC + eligible plan usage), Gemini (official authorized integration or permitted runtime), Claude (official Anthropic API or permitted unmodified Claude Code), Antigravity (unmodified CLI or ACP). No credential extraction, undocumented OAuth reuse, limit bypass, or automatic paid API billing. Unvalidated providers appear **unavailable / requiring configuration**.
   5. Keep Phase 1 focused strictly on ChatGPT + Antigravity (already completed & live-verified) and Phase 2 on their autonomous dual-agent communication. Schedule Gemini (Phase 9) and Claude (Phase 13) adapters later. Phase 1's `ProviderAdapter v1` contract already supports all three Supervisors without breaking changes.
 - **Consequences:** Future-proof, vendor-neutral supervision layer; zero churn to Phase 1 code or completed verification gates.
+
+
+## ADR-011: Hybrid Electron IPC + Loopback Express.js Backend (Scheduled for Phase 3)
+- **Date:** 2026-12-26 | **Status:** Accepted
+- **Context:** The owner finalized the full technology stack to include **Express.js** alongside Electron.js, React.js, Tailwind CSS, Node.js, SQLite, Socket.IO/SSE, Monaco Editor, Xterm.js, and JavaScript.
+- **Decision:** Adopt a hybrid backend starting in **Phase 3**: Express.js provides modular local REST APIs + SSE/Socket.IO event streaming, while Electron IPC handles privileged desktop operations (native dialogs, `safeStorage`, window/app lifecycle). Bind Express strictly to `127.0.0.1` with per-launch local authorization, strict Origin/Host checks, Zod validation, and zero unrestricted filesystem/credential/terminal routes. Keep **Phase 2** focused on the transport-independent orchestration engine under `packages/core/`.
+- **Alternatives Considered:** IPC-only backend (diverges from finalized Express.js stack); exposing Express on all interfaces or without auth (rejected for severe local-machine security risk).
+- **Consequences:** Clean API boundaries, testable headless orchestration in Phase 2, and easy reuse by both Electron IPC and Express routes in Phase 3.
