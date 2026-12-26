@@ -1,0 +1,413 @@
+import http from 'node:http';
+import { z } from 'zod';
+import { assertTrustedIpcSender } from '../security/window-security.js';
+import {
+  createDirectory,
+  createTextFile,
+  deleteEntry,
+  listDirectory,
+  readTextFile,
+  renameEntry,
+  saveTextFile,
+  searchWorkspace,
+} from '../../../../packages/core/workspace/file-ops.js';
+import {
+  getReadOnlyFileDiff,
+  getReadOnlyGitStatus,
+} from '../../../../packages/core/workspace/git-read-service.js';
+
+const ApiRequestSchema = z.object({
+  method: z.enum(['GET', 'POST', 'PATCH', 'DELETE']),
+  path: z.string().regex(/^\/api\/[a-zA-Z0-9/_-]+$/),
+  body: z.unknown().optional(),
+});
+
+const WindowControlSchema = z.object({
+  action: z.enum(['minimize', 'maximize', 'unmaximize', 'toggle-maximize', 'close']),
+});
+
+const OpenPathSchema = z.object({ dirPath: z.string().min(1) });
+const CreateProjectSchema = z.object({ folderName: z.string().min(1).max(120) });
+const SaveTabsSchema = z.object({
+  openTabs: z.array(z.string()).max(30),
+  activeTab: z.string().nullable(),
+});
+const ListDirSchema = z.object({ relDir: z.string().default('.') });
+const ReadFileSchema = z.object({
+  relPath: z.string().min(1),
+  allowRestrictedHumanRead: z.boolean().optional(),
+});
+const CreateFileSchema = z.object({
+  relPath: z.string().min(1),
+  content: z.string().default(''),
+});
+const CreateDirSchema = z.object({ relPath: z.string().min(1) });
+const SaveFileSchema = z.object({
+  relPath: z.string().min(1),
+  content: z.string(),
+  expectedMtimeMs: z.number().optional(),
+  force: z.boolean().optional(),
+});
+const RenameSchema = z.object({
+  oldRelPath: z.string().min(1),
+  newRelPath: z.string().min(1),
+});
+const DeleteSchema = z.object({
+  relPath: z.string().min(1),
+  confirmed: z.boolean(),
+});
+const SearchSchema = z.object({
+  query: z.string().max(200),
+  mode: z.enum(['files', 'content']).default('content'),
+});
+const GitDiffSchema = z.object({ relPath: z.string().min(1) });
+
+async function callBackend({ baseUrl, authToken, method, reqPath, body }) {
+  const res = await fetch(`${baseUrl}${reqPath}`, {
+    method,
+    headers: {
+      'x-nexus-auth': authToken,
+      ...(body !== undefined ? { 'Content-Type': 'application/json' } : {}),
+    },
+    ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
+  });
+  const text = await res.text();
+  let json = null;
+  try {
+    json = text ? JSON.parse(text) : null;
+  } catch {
+    json = { raw: text };
+  }
+  if (!res.ok) {
+    const err = new Error(json?.error?.message ?? `Backend request failed (${res.status})`);
+    err.code = json?.error?.code ?? `http_${res.status}`;
+    throw err;
+  }
+  return json;
+}
+
+export function startSseBridge({ baseUrl, authToken, getWindow }) {
+  let destroyed = false;
+  let activeReq = null;
+  let reconnectTimer = null;
+
+  const connect = () => {
+    if (destroyed) return;
+    const url = new URL(`${baseUrl}/api/events`);
+    const req = http.request(
+      {
+        hostname: '127.0.0.1',
+        port: url.port,
+        path: url.pathname,
+        method: 'GET',
+        headers: { 'x-nexus-auth': authToken, Accept: 'text/event-stream' },
+      },
+      (res) => {
+        let buffer = '';
+        res.setEncoding('utf8');
+        res.on('data', (chunk) => {
+          buffer += chunk;
+          const blocks = buffer.split(/\r?\n\r?\n/);
+          buffer = blocks.pop() ?? '';
+          for (const block of blocks) {
+            const dataLines = block
+              .split(/\r?\n/)
+              .filter((l) => l.startsWith('data:'))
+              .map((l) => l.slice(5).trimStart());
+            if (dataLines.length === 0) continue;
+            try {
+              const evt = JSON.parse(dataLines.join('\n'));
+              const win = getWindow();
+              if (win && !win.isDestroyed()) {
+                win.webContents.send('nexus:event', evt);
+              }
+            } catch {
+              // Ignore malformed SSE frame.
+            }
+          }
+        });
+        res.on('end', () => {
+          if (!destroyed) {
+            reconnectTimer = setTimeout(connect, 1500);
+            reconnectTimer.unref?.();
+          }
+        });
+      },
+    );
+    req.on('error', () => {
+      if (!destroyed) {
+        reconnectTimer = setTimeout(connect, 2000);
+        reconnectTimer.unref?.();
+      }
+    });
+    req.end();
+    activeReq = req;
+  };
+
+  connect();
+
+  return () => {
+    destroyed = true;
+    clearTimeout(reconnectTimer);
+    try {
+      activeReq?.destroy();
+    } catch {
+      // Ignore.
+    }
+  };
+}
+
+export function registerIpcHandlers({
+  ipcMain,
+  dialog,
+  shell,
+  getWindow,
+  backend,
+  workspaceService,
+  fileWatcher,
+  senderPolicy,
+}) {
+  const verify = (event) => assertTrustedIpcSender(event, senderPolicy);
+
+  ipcMain.handle('nexus:app-info', async (event) => {
+    verify(event);
+    return callBackend({
+      baseUrl: backend.baseUrl,
+      authToken: backend.authToken,
+      method: 'GET',
+      reqPath: '/api/app/info',
+    });
+  });
+
+  ipcMain.handle('nexus:backend-status', async (event) => {
+    verify(event);
+    return {
+      connected: true,
+      loopbackOnly: true,
+      host: backend.host,
+      port: backend.port,
+    };
+  });
+
+  ipcMain.handle('nexus:api-request', async (event, rawInput) => {
+    verify(event);
+    const parsed = ApiRequestSchema.parse(rawInput);
+    return callBackend({
+      baseUrl: backend.baseUrl,
+      authToken: backend.authToken,
+      method: parsed.method,
+      reqPath: parsed.path,
+      body: parsed.body,
+    });
+  });
+
+  ipcMain.handle('nexus:settings-get', async (event) => {
+    verify(event);
+    return callBackend({
+      baseUrl: backend.baseUrl,
+      authToken: backend.authToken,
+      method: 'GET',
+      reqPath: '/api/settings',
+    });
+  });
+
+  ipcMain.handle('nexus:settings-patch', async (event, patch) => {
+    verify(event);
+    return callBackend({
+      baseUrl: backend.baseUrl,
+      authToken: backend.authToken,
+      method: 'PATCH',
+      reqPath: '/api/settings',
+      body: patch,
+    });
+  });
+
+  ipcMain.handle('nexus:dialog-open-dir', async (event) => {
+    verify(event);
+    const win = getWindow();
+    const res = await dialog.showOpenDialog(win ?? undefined, {
+      title: 'Select Approved Project Workspace',
+      properties: ['openDirectory'],
+    });
+    if (res.canceled || res.filePaths.length === 0) {
+      return { canceled: true, path: null };
+    }
+    return { canceled: false, path: res.filePaths[0] };
+  });
+
+  ipcMain.handle('nexus:window-control', async (event, rawInput) => {
+    verify(event);
+    const { action } = WindowControlSchema.parse(rawInput);
+    const win = getWindow();
+    if (!win || win.isDestroyed()) return { ok: false };
+    switch (action) {
+      case 'minimize':
+        win.minimize();
+        break;
+      case 'maximize':
+        win.maximize();
+        break;
+      case 'unmaximize':
+        win.unmaximize();
+        break;
+      case 'toggle-maximize':
+        if (win.isMaximized()) win.unmaximize();
+        else win.maximize();
+        break;
+      case 'close':
+        win.close();
+        break;
+    }
+    return { ok: true, isMaximized: win.isMaximized() };
+  });
+
+  // --- Phase 4: Workspace & Safe File Operations ---
+
+  const getWsState = () => {
+    const active = workspaceService.getActiveWorkspace();
+    const tabLayout = active ? workspaceService.getTabLayout(active.id) : { openTabs: [], activeTab: null };
+    return {
+      activeWorkspace: active,
+      recentWorkspaces: workspaceService.getRecentWorkspaces(),
+      tabLayout,
+    };
+  };
+
+  ipcMain.handle('nexus:ws-get-state', async (event) => {
+    verify(event);
+    return getWsState();
+  });
+
+  ipcMain.handle('nexus:ws-open-dialog', async (event) => {
+    verify(event);
+    const win = getWindow();
+    const res = await dialog.showOpenDialog(win ?? undefined, {
+      title: 'Open Project Folder',
+      properties: ['openDirectory'],
+    });
+    if (res.canceled || res.filePaths.length === 0) {
+      return { canceled: true, ...getWsState() };
+    }
+    const ws = workspaceService.openWorkspace(res.filePaths[0]);
+    await fileWatcher.start(ws.path);
+    return { canceled: false, ...getWsState() };
+  });
+
+  ipcMain.handle('nexus:ws-open-path', async (event, rawInput) => {
+    verify(event);
+    const { dirPath } = OpenPathSchema.parse(rawInput);
+    const ws = workspaceService.openWorkspace(dirPath);
+    await fileWatcher.start(ws.path);
+    return getWsState();
+  });
+
+  ipcMain.handle('nexus:ws-create-project', async (event, rawInput) => {
+    verify(event);
+    const { folderName } = CreateProjectSchema.parse(rawInput);
+    const win = getWindow();
+    const res = await dialog.showOpenDialog(win ?? undefined, {
+      title: 'Select Parent Folder for New Empty Project',
+      properties: ['openDirectory'],
+    });
+    if (res.canceled || res.filePaths.length === 0) {
+      return { canceled: true, ...getWsState() };
+    }
+    const ws = workspaceService.createEmptyProject(res.filePaths[0], folderName);
+    await fileWatcher.start(ws.path);
+    return { canceled: false, ...getWsState() };
+  });
+
+  ipcMain.handle('nexus:ws-close', async (event) => {
+    verify(event);
+    await fileWatcher.stop();
+    workspaceService.closeWorkspace();
+    return getWsState();
+  });
+
+  ipcMain.handle('nexus:ws-save-tabs', async (event, rawInput) => {
+    verify(event);
+    const layout = SaveTabsSchema.parse(rawInput);
+    const active = workspaceService.getActiveWorkspace();
+    if (active) {
+      workspaceService.saveTabLayout(active.id, layout);
+    }
+    return { ok: true };
+  });
+
+  ipcMain.handle('nexus:fs-list-dir', async (event, rawInput) => {
+    verify(event);
+    const { relDir } = ListDirSchema.parse(rawInput ?? {});
+    const root = workspaceService.requireActiveRoot();
+    return listDirectory(root, relDir);
+  });
+
+  ipcMain.handle('nexus:fs-read-file', async (event, rawInput) => {
+    verify(event);
+    const { relPath, allowRestrictedHumanRead } = ReadFileSchema.parse(rawInput);
+    const root = workspaceService.requireActiveRoot();
+    return readTextFile(root, relPath, { allowRestrictedHumanRead });
+  });
+
+  ipcMain.handle('nexus:fs-create-file', async (event, rawInput) => {
+    verify(event);
+    const { relPath, content } = CreateFileSchema.parse(rawInput);
+    const root = workspaceService.requireActiveRoot();
+    fileWatcher.suppressPath(relPath);
+    return createTextFile(root, relPath, content);
+  });
+
+  ipcMain.handle('nexus:fs-create-dir', async (event, rawInput) => {
+    verify(event);
+    const { relPath } = CreateDirSchema.parse(rawInput);
+    const root = workspaceService.requireActiveRoot();
+    return createDirectory(root, relPath);
+  });
+
+  ipcMain.handle('nexus:fs-save-file', async (event, rawInput) => {
+    verify(event);
+    const { relPath, content, expectedMtimeMs, force } = SaveFileSchema.parse(rawInput);
+    const root = workspaceService.requireActiveRoot();
+    fileWatcher.suppressPath(relPath);
+    return saveTextFile(root, relPath, content, { expectedMtimeMs, force });
+  });
+
+  ipcMain.handle('nexus:fs-rename', async (event, rawInput) => {
+    verify(event);
+    const { oldRelPath, newRelPath } = RenameSchema.parse(rawInput);
+    const root = workspaceService.requireActiveRoot();
+    fileWatcher.suppressPath(oldRelPath);
+    fileWatcher.suppressPath(newRelPath);
+    return renameEntry(root, oldRelPath, newRelPath);
+  });
+
+  ipcMain.handle('nexus:fs-delete', async (event, rawInput) => {
+    verify(event);
+    const { relPath, confirmed } = DeleteSchema.parse(rawInput);
+    const root = workspaceService.requireActiveRoot();
+    fileWatcher.suppressPath(relPath);
+    return deleteEntry(root, relPath, {
+      confirmed,
+      trashFn: shell?.trashItem ? (abs) => shell.trashItem(abs) : undefined,
+    });
+  });
+
+  ipcMain.handle('nexus:fs-search', async (event, rawInput) => {
+    verify(event);
+    const { query, mode } = SearchSchema.parse(rawInput);
+    const root = workspaceService.requireActiveRoot();
+    return searchWorkspace(root, query, { mode });
+  });
+
+  ipcMain.handle('nexus:git-status', async (event) => {
+    verify(event);
+    const root = workspaceService.requireActiveRoot();
+    return getReadOnlyGitStatus(root);
+  });
+
+  ipcMain.handle('nexus:git-diff', async (event, rawInput) => {
+    verify(event);
+    const { relPath } = GitDiffSchema.parse(rawInput);
+    const root = workspaceService.requireActiveRoot();
+    return getReadOnlyFileDiff(root, relPath);
+  });
+}
