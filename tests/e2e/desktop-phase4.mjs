@@ -81,7 +81,7 @@ try {
   // Search view
   await page.getByRole('button', { name: 'Search' }).click();
   await page.getByPlaceholder('Search file contents...').fill('Welcome to Nexus');
-  await page.getByRole('button', { name: 'Go' }).click();
+  await page.getByRole('button', { name: 'Go', exact: true }).click();
   await page.waitForSelector('text=src/index.js', { timeout: 5_000 });
   await page.screenshot({ path: path.join(SCREENSHOT_DIR, '06-project-search.png') });
 
