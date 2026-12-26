@@ -4,24 +4,26 @@
  */
 
 const SECRET_KEY_PATTERN =
-  /^(access_token|refresh_token|id_token|id_token_hint|code_verifier|authorization_code|auth_code|oauth_code|verification_code|authorization|cookie|set-cookie|client_secret|api_key|apikey|password|secret)$/i;
+  /^(access_token|accessToken|refresh_token|refreshToken|id_token|idToken|id_token_hint|idTokenHint|code_verifier|codeVerifier|authorization_code|auth_code|oauth_code|verification_code|session_id|sessionId|session_token|sessionToken|authorization|cookie|set-cookie|x-nexus-auth|x-api-key|client_secret|clientSecret|api_key|apiKey|apikey|password|secret|token)$/i;
 
 const TEXT_PATTERNS = [
   // Authorization bearer headers
   { regex: /(Bearer\s+)[A-Za-z0-9._~+/=-]{8,}/gi, replacement: '$1[REDACTED]' },
+  // Local backend / API key headers
+  { regex: /((?:x-nexus-auth|x-api-key)\s*[:=]\s*)[^\s,;]+/gi, replacement: '$1[REDACTED]' },
   // JWT tokens (header.payload.signature)
   {
     regex: /\beyJ[A-Za-z0-9_-]{8,}\.eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\b/g,
     replacement: '[REDACTED_JWT]',
   },
-  // URL query secrets (id_token_hint, code, access_token, refresh_token, code_verifier)
+  // URL query secrets (id_token_hint, code, access_token, refresh_token, code_verifier, session_id)
   {
-    regex: /([?&](?:id_token_hint|access_token|refresh_token|id_token|code|code_verifier|client_secret)=)[^&#\s]+/gi,
+    regex: /([?&](?:id_token_hint|access_token|refresh_token|id_token|code|code_verifier|client_secret|session_id|session_token|token)=)[^&#\s]+/gi,
     replacement: '$1[REDACTED]',
   },
   // JSON-embedded sensitive fields
   {
-    regex: /("(?:access_token|refresh_token|id_token|id_token_hint|code_verifier|client_secret|api_key|password)"\s*:\s*")([^"]+)(")/gi,
+    regex: /("(?:access_token|refresh_token|id_token|id_token_hint|code_verifier|authorization_code|session_id|session_token|client_secret|api_key|password|token)"\s*:\s*")([^"]+)(")/gi,
     replacement: '$1[REDACTED]$3',
   },
   // OpenAI API keys
@@ -60,6 +62,15 @@ export function redactObject(value, seen = new WeakSet()) {
   if (value === null || typeof value !== 'object') return value;
   if (seen.has(value)) return '[CIRCULAR]';
   seen.add(value);
+
+  if (value instanceof Error) {
+    return {
+      name: value.name,
+      message: redactSensitiveText(value.message),
+      ...(value.code !== undefined ? { code: value.code } : {}),
+      ...(value.httpStatus !== undefined ? { httpStatus: value.httpStatus } : {}),
+    };
+  }
 
   if (Array.isArray(value)) {
     return value.map((item) => redactObject(item, seen));
