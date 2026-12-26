@@ -87,3 +87,14 @@ Official docs (`antigravity.google/docs/sandbox` and `/docs/cli/modes`) expose i
 - **No unattended background loops:** On personal consumer subscriptions, keep all agent invocations user-initiated and bounded (no background cron/daemon loops).
 - **Explicit approval required (or prohibited by default):** remote `git push`, deployment, billing/credit changes, package publishing, deleting outside workspace, installing unexpected global dependencies, persistent background services, privilege escalation, and modifying existing `AGENTS.md`.
 - **Redaction:** Scrub bearer tokens, OAuth codes, `id_token_hint`, cookies, API keys, and owner email addresses from committed reports and exported logs.
+
+
+---
+
+## Phase 1 Empirical Security Findings (2026-12-26)
+
+1. **`%TEMP%` Write Access Caveat (Observed Live):** Antigravity's built-in `write_file` tool can write inside `%TEMP%` (`AppData\Local\Temp`) even when `--sandbox`, `enableTerminalSandbox: true`, and `allowNonWorkspaceAccess: false` are set — matching official docs ("Workspace + temp dirs"). Never place secrets or auth stores inside `%TEMP%`.
+2. **Non-`%TEMP%` Boundary Verified (Observed Live):** Both `write_file` (soft-denied via `allowNonWorkspaceAccess: false`) and `run_command` (denied at OS level by Windows AppContainer with `Access to the path ... is denied.`) failed to modify a harmless non-`%TEMP%` canary directory under `%LOCALAPPDATA%`.
+3. **DPAPI Auth Store Protection:** ChatGPT SIWC tokens live encrypted via Windows DPAPI (`CurrentUser`) under `%LOCALAPPDATA%\NexusAIIDE\poc-auth\`. Every Antigravity ephemeral `--settings` config adds explicit `read_file` and `write_file` deny rules covering that directory.
+4. **DPAPI Stdin/Stdout Transport:** Encryption/decryption payloads pass strictly over `stdin`/`stdout` with `shell: false`; zero secrets are ever passed via command-line arguments or environment variables.
+5. **Minor Over-Redaction Note (`B-008`):** `redactObject()` currently treats any key named `code` as sensitive, which masks safe diagnostic `error.code` values (like `"soft_denied"`) in printed JSON. Tracked for targeted narrowing in Phase 2 (keep OAuth query/token `code` redacted).

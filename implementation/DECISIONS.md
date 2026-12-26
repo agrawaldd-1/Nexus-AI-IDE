@@ -45,3 +45,22 @@ All Phase 0 decisions recorded on **2026-12-26**.
 - **Decision:** Record as deferred blocker `B-006`. For SQLite (Phase 3/7), evaluate Node 26 built-in `node:sqlite` or prebuilt Electron-ABI packages first. Document MSVC Build Tools + Python installation as an owner prerequisite prior to Phase 10 (`node-pty`).
 - **Alternatives Considered:** Installing heavy C++ build tools now (unnecessary for Phase 0/1).
 - **Consequences:** Keeps Phase 1 lightweight and avoids surprise build failures later.
+
+
+## ADR-007: Pipe DPAPI Payloads and Browser URLs Strictly via `stdin`
+- **Date:** 2026-12-26 | **Status:** Accepted
+- **Context:** Passing OAuth URLs, `id_token_hint`, or base64 token blobs via PowerShell `argv` exposes them to process listings and risks `&`/quoting corruption.
+- **Decision:** Both `dpapi-store.js` and `openSystemBrowser()` invoke `powershell.exe -NoProfile -NonInteractive -Command` with `shell: false` and pass payloads strictly over `stdin` (reading DPAPI output over `stdout`).
+- **Consequences:** Zero secrets in `argv` or environment variables; no shell-escaping bugs.
+
+## ADR-008: Add Explicit `poc-auth` Deny Rules to Antigravity Ephemeral Settings
+- **Date:** 2026-12-26 | **Status:** Accepted
+- **Context:** Although Windows AppContainer blocks `run_command` writes outside workspace and `allowNonWorkspaceAccess: false` soft-denies non-`%TEMP%` `write_file`, Nexus's DPAPI credential store deserves explicit defense-in-depth protection.
+- **Decision:** `buildEphemeralSettings()` injects `read_file(<poc-auth>)` and `write_file(<poc-auth>)` into `permissions.deny` on every `agy.exe` invocation.
+- **Consequences:** Explicit policy barrier protecting ChatGPT token blobs from the coding agent runtime.
+
+## ADR-009: Treat `%TEMP%` as Writable by Antigravity `write_file`
+- **Date:** 2026-12-26 | **Status:** Accepted
+- **Context:** Live Phase 1 testing confirmed `agy`'s built-in `write_file` overwrote a canary inside `%TEMP%`, whereas both `write_file` and `run_command` were blocked on a non-`%TEMP%` sibling directory under `%LOCALAPPDATA%`.
+- **Decision:** Document `%TEMP%` as an allowed scratch boundary (matching official docs). Never place secrets, credentials, or production repositories inside `%TEMP%`, and run outside-workspace negative security tests against non-`%TEMP%` paths.
+- **Consequences:** Accurate threat model and reliable Phase 2/12 security tests.
