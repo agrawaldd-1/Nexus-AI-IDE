@@ -245,3 +245,15 @@ Auth check (`agy.exe login --status`) exited `0` locally. Live headless task exe
   - Verified Antigravity CLI detection (`C:\Users\DELL\.gemini\bin\agy.exe`, v`1.6.4`, `connectionStatus: "connected"`).
   - Confirmed `Gemini` and `Claude` honestly reported `unavailable`.
   - Streamed a genuine live response (`197` chars) analyzing disposable `calculator.js` in the desktop Discussion UI, persisted locally, closed Electron, relaunched Electron, and recovered the persisted conversation cleanly without exposing credentials.
+
+---
+
+## Phase 6 Live Desktop Execution & Orchestration Bridge Addendum (2026-12-26)
+
+- **Electron Runtime:** Upgraded to **Electron 45.8.2**; `desktop-phase3.mjs`, `desktop-phase4.mjs`, and `desktop-phase6.mjs` passed.
+- **Live Phase 6 Desktop E2E (`node tests/e2e/desktop-phase6.mjs` -> `PHASE6_LIVE_E2E_OK`):**
+  - Disposable non-`%TEMP%` Git workspace under `%LOCALAPPDATA%\NexusAIIDE\poc-workspaces\`.
+  - Proposed `Add subtract(a, b) to src/math.js` from Discussion -> approved via `nexus:approval-resolve` -> Antigravity (`agy.exe` v`1.6.4`) implemented changes and streamed `TOOL_ACTIVITY_SUMMARY`, `PROVIDER_TEXT_DELTA`, `DEVELOPER_COMPLETED`, and `FILE_CHANGE_OBSERVED`.
+  - Injected controlled failing test -> approved isolated verification -> `node --permission --test --test-isolation=none` exited `1` (`FAILED`).
+  - ChatGPT (`gpt-6.3-astra`) reviewed real `gitDiff` + `fileSnippets` + `VerificationResult` -> returned `CHANGES_REQUIRED` -> approved bounded correction -> Antigravity fixed -> isolated verification exited `0` (`PASSED`, 3/3 tests) -> ChatGPT returned `PASS` -> `TASK_VERIFIED`.
+  - Separate cancellation test verified `Stop Run` -> `CANCELED` with process-tree termination.

@@ -1,50 +1,27 @@
-# Nexus AI IDE — Combined Phases 3, 4 & 5 Implementation Report
+# Nexus AI IDE — Phase 6 Implementation Report
 
 **Date:** 2026-12-26  
-**Branch:** `feature/phase-3-5-desktop-workspace-ai-chat`  
-**Verified Baseline:** `8e9c5927cad8d5842862c77acc38e5bcafe7ce98` (Phase 2 Final)  
-**Status:** **Phases 3, 4 & 5 COMPLETED & LIVE-VERIFIED** (Local commits only; no `git push` or merge to `main`; Phase 6 not started).
+**Branch:** `feature/phase-6-live-desktop-agent-execution`  
+**Verified Main Baseline:** `37eaf1feed758386015e028e46c58f28910ae3aa` (`918feb0` HEAD on `main`)  
+**Status:** **Phase 6 COMPLETED & LIVE-VERIFIED** (Local commits only; no `git push` or merge to `main`; Phase 7 not started).
 
 ---
 
-## 1. Phase Completion Summary
+## 1. Runtime & Security Hardening
 
-| Phase | Scope | Status | Verification Evidence |
-|---|---|---|---|
-| Phase 2 Hardening | Pre-staged index isolation, fail-closed NUL-delimited Git status, redaction | **COMPLETE** | `e979ff6`, `npm.cmd test` |
-| Phase 3 | Hardened Electron shell, authenticated loopback Express API, dark React/Tailwind UI, `MOCK` timeline | **COMPLETE** | `c7183df`, `desktop-phase3.mjs` (`PHASE3_E2E_OK`), 3 screenshots |
-| Phase 4 | `WorkspaceService`, lazy File Explorer, safe FS ops, conflict detection, Chokidar watcher, search, read-only Git diff, Monaco multi-tab editor | **COMPLETE** | `8b9cc7e`, `desktop-phase4.mjs` (`PHASE4_E2E_OK`), 4 screenshots |
-| Phase 5 | `ProviderManager`, `ConversationStore`, `buildDiscussionContext`, `ChatService` SSE streaming, `ProvidersPage`, `DiscussionPage`, `SafeMarkdown` | **COMPLETE** | `4752a8a`, `21b63b8`, `desktop-phase5.mjs` (`PHASE5_LIVE_E2E_OK`), 5 screenshots |
+- **Electron Upgrade:** `36.9.5` -> **`45.8.2`** (`package.json`, `package-lock.json`). Verified with `desktop-phase3.mjs`, `desktop-phase4.mjs`, and `desktop-phase6.mjs`.
+- **Trusted Standalone Node.js Discovery:** `packages/core/verification/node-runtime.js` (`discoverTrustedNodeRuntime`) probes standalone `node.exe` (`>= 20`, `electron === null`) so Electron's `process.execPath` is never used for project tests.
+- **Verification Isolation:** `packages/core/verification/command-registry.js` executes `node --permission --allow-fs-read=<safeRoot> --allow-fs-write=<safeRoot> --test --test-isolation=none` with stripped minimal `env` and process-tree tracking (`killProcessTree` / `cancelAllVerifications`).
+- **Privileged IPC Authorization:** Express omits approval resolution (`POST /api/approvals/:id/resolve` -> `404`), and `register-ipc.js` blocks execution/verification/review/cancel/checkpoint paths on `nexus:api-request`, requiring dedicated sender-verified IPC (`nexus:approval-resolve`, `nexus:task-start`, `nexus:run-verify`, `nexus:run-review`, `nexus:run-cancel`, `nexus:run-checkpoint`).
 
 ---
 
-## 2. Test & Verification Results
+## 2. Automated & Live Test Results
 
-- **Vite Desktop Production Build:** `npm.cmd run desktop:build` — **Passed** (built `apps/desktop/dist/` including local Monaco workers).
-- **Vitest Deterministic Suite (`npm.cmd test`):** **11 test files passed (11), 62 tests passed (62), 0 failed, 0 skipped.**
-  - `tests/unit/phase5-providers-and-chat.test.js` (4 tests)
-  - `tests/integration/express-backend.test.js` (5 tests)
-  - `tests/unit/workspace-and-file-ops.test.js` (5 tests)
-  - `tests/unit/electron-security.test.js` (5 tests)
-  - `tests/unit/evidence-and-verification.test.js` (4 tests)
-  - `tests/unit/security-and-guards.test.js` (6 tests)
-  - `tests/unit/task-schemas.test.js` (3 tests)
-  - `tests/unit/antigravity-parser.test.js` (7 tests)
-  - `tests/unit/dpapi-store.test.js` (4 tests)
-  - `tests/unit/siwc-auth.test.js` (12 tests)
-  - `tests/unit/orchestrator.test.js` (7 tests)
-- **Live Phase 5 Electron Smoke Test (`node tests/e2e/desktop-phase5.mjs`):** **`PHASE5_LIVE_E2E_OK`**
-  - `chatgptStatus`: `connected` (reused existing DPAPI SIWC session)
-  - `discoveredModelsCount`: `9` (`firstModel: "gpt-6.3-astra"`)
-  - `antigravityExe`: `C:\Users\DELL\.gemini\bin\agy.exe`, `version: "1.6.4"`, `antigravityStatus: "connected"`
-  - `geminiStatus`: `unavailable`, `claudeStatus`: `unavailable`
-  - `liveResponseLength`: `197` chars streamed live in UI for disposable `calculator.js`
-  - `recoveredAfterRelaunch`: `true`
-
----
-
-## 3. Screenshots Captured (12 / 12)
-
-- Phase 3: `01-home-and-navigation.png`, `02-agent-control-mock.png`, `03-settings-and-approvals.png`
-- Phase 4: `04-workspace-explorer.png`, `05-monaco-multitab.png`, `06-project-search.png`, `07-git-changes-diff.png`
-- Phase 5: `08-ai-discussion.png`, `09-model-supervisor-selection.png`, `10-workspace-context-panel.png`, `11-ai-provider-settings.png`, `12-account-connection-states.png`
+- **Vite Desktop Build (`npm.cmd run desktop:build`):** Passed (`38.59s`).
+- **Vitest Deterministic Suite (`npm.cmd test`):** **12 test files passed (12), 66 tests passed (66), 0 failed, 0 skipped.**
+- **Desktop E2E Tests on Electron `45.8.2`:**
+  - `node tests/e2e/desktop-phase3.mjs`: **`PHASE3_E2E_OK`**
+  - `node tests/e2e/desktop-phase4.mjs`: **`PHASE4_E2E_OK`**
+  - `node tests/e2e/desktop-phase6.mjs`: **`PHASE6_LIVE_E2E_OK`** (`workspaceOutsideTemp: true`, `correctionLoopVerified: true`, `taskVerified: true`, `cancellationVerified: true`).
+- **Screenshots (9 / 9):** Saved under `C:\Users\DELL\.gemini\antigravity\brain\ba46e24b-c9fe-424b-9302-581ccda0e1f4\scratch\screenshots\phase6\` (`01-task-proposal.png` through `09-cancellation-state.png`).

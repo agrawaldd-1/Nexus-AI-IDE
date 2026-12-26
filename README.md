@@ -6,15 +6,15 @@ Local-first, subscription-powered multi-agent desktop IDE integrating **selectab
 
 ## Current Status
 
-- **Branch:** `feature/phase-3-5-desktop-workspace-ai-chat` (local commits only; awaiting owner review before push/merge or Phase 6)
+- **Branch:** `feature/phase-6-live-desktop-agent-execution` (local commits only; awaiting owner review before push/merge or Phase 7)
 - **Phase 0 (Discovery & Specification):** Completed (`main` baseline `8f3826f`)
 - **Phase 1 (Subscription Integration POC):** Completed & live-verified (`f568489`, reconciled from `origin/main` @ `07e2b7e`)
 - **Phase 2 (End-to-End Dual-Agent Orchestration POC):** Completed & live-verified (`8e9c592`)
 - **Phase 3 (Desktop Shell & Loopback Express Backend):** Completed & live-verified (`c7183df`)
 - **Phase 4 (Workspace, File Explorer, Search, Git Diff & Monaco Editor):** Completed & live-verified (`8b9cc7e`)
 - **Phase 5 (Multi-Provider AI Connections & Streaming Discussion):** Completed & live-verified (`4752a8a`, `21b63b8`)
-- **Desktop UI Redesign:** Completed & live-verified (`c811776`)
-- **Phase 6 (Desktop Developer Task Dispatch & Orchestration Integration):** Proposed — awaiting owner approval
+- **Phase 6 (Live Desktop Agent Execution & Orchestration Bridge):** Completed & live-verified on Electron `45.8.2`
+- **Phase 7 (Plan Graph, SQLite Migrations & Shared Memory):** Proposed — awaiting owner approval
 - **Gemini / Claude Supervisor Adapters:** Deferred (`unavailable` / requiring configuration until Phases 9 & 13)
 
 ---
@@ -67,13 +67,14 @@ npm.cmd run desktop:start
 ## Testing & Verification
 
 ```powershell
-# Deterministic unit, security & Express integration suite (62 tests across 11 files)
+# Deterministic unit, security & Express integration suite (66 tests across 12 files)
 npm.cmd test
 
 # Desktop E2E smoke tests (requires desktop:build)
 node tests/e2e/desktop-phase3.mjs
 node tests/e2e/desktop-phase4.mjs
 node tests/e2e/desktop-phase5.mjs
+node tests/e2e/desktop-phase6.mjs
 
 # Phase 1 opt-in CLI smoke tests
 node tools/poc/phase1-smoke.js chatgpt-login

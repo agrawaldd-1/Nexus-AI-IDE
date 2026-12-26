@@ -174,3 +174,10 @@ packages/
 
 - **Communication Flow:** Renderer (`window.nexus`) -> Zod-validated IPC (`register-ipc.js`) -> Electron Main -> Loopback Express (`127.0.0.1` + `x-nexus-auth`) -> `ProviderManager` / `ChatService` / `SseEventHub` -> Main SSE Bridge -> `nexus:event` -> Zustand stores (`app-store`, `workspace-store`, `chat-store`).
 - **Workspace & Editor Flow:** Privileged `WorkspaceService` + `file-ops.js` + `WorkspaceFileWatcher` (Chokidar) + `git-read-service.js` enforce canonical root & secret exclusions before Monaco renders/saves files or diffs.
+
+---
+
+## Phase 6 Live Desktop Execution & Future Mobile Companion Boundary (2026-12-26)
+
+- **Privileged Control Plane:** `ApprovalService` (`packages/core/permissions/approval-service.js`) + `DesktopTaskService` (`packages/core/orchestrator/desktop-task-service.js`) manage `TaskSpec` proposals, single-use revision-bound approvals, Antigravity execution, isolated `node --permission --test --test-isolation=none` verification, deterministic Supervisor review gates, bounded corrections, and `desktop-runs.json` / `.jsonl` crash recovery.
+- **Future Mobile Companion Boundary (Phases 15–20):** Any future React Native / Expo companion must pair over an authenticated relay/tunnel without ever receiving raw provider OAuth/DPAPI tokens or exposing the loopback Express server to the public internet.

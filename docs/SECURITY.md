@@ -133,3 +133,12 @@ When the modular Express.js REST API and SSE/Socket.IO streaming server are intr
 4. **Workspace Path & Secret Guards:** `workspace-guard.js` + `file-ops.js` block path traversal, UNC/device paths, symlink/junction escapes, binary files, and sensitive files (`.env*`, `.pem`, `.key`, `id_rsa`, `.npmrc`) from AI context (`buildDiscussionContext`).
 5. **Untrusted AI Output Rendering:** `SafeMarkdown.jsx` uses pure React elements without `dangerouslySetInnerHTML`, and allows only `http:` / `https:` links. Discussion mode is strictly read-only.
 6. **Residual Execution Limitation:** Real `node --test` or developer-agent execution from the desktop UI remains disabled until Phase 6 isolation and approval gates are implemented.
+
+---
+
+## Phase 6 Runtime & Approval Security Hardening (2026-12-26)
+
+1. **Supported Electron Runtime:** Upgraded from unsupported Electron 36 to **Electron 45.8.2** while preserving `nodeIntegration: false`, `contextIsolation: true`, `sandbox: true`, strict CSP, and navigation/popup guards.
+2. **Trusted Standalone Node.js Discovery:** `discoverTrustedNodeRuntime()` (`packages/core/verification/node-runtime.js`) discovers and probes a standalone `node.exe` (`>= 20`, `electron === null`), preventing `process.execPath` inside Electron from invoking `electron.exe` and rejecting arbitrary renderer/agent paths.
+3. **Verification Isolation (`--permission`):** `runApprovedVerification()` executes `node --permission --allow-fs-read=<safeRoot> --allow-fs-write=<safeRoot> --test --test-isolation=none` with a stripped minimal `env` (no user tokens/secrets) and tracks PIDs for `killProcessTree()` (`taskkill /PID <pid> /T /F`). Residual gap: Node's `--permission` restricts filesystem/child-process/worker access, not OS CPU/memory cgroups or network sockets if a test attempts outbound connections; therefore, verification should still only run on trusted/disposable workspaces.
+4. **Privileged IPC Approval Enforcement:** Express does **not** expose an approval resolution endpoint (`POST /api/approvals/:id/resolve` returns `404`), and `nexus:api-request` blocks `/api/tasks/*/start`, `/api/runs/*/verify`, `/api/runs/*/review`, `/api/runs/*/cancel`, and `/api/runs/*/checkpoint`. Approvals can only be resolved via `nexus:approval-resolve` (`privilegedCaller: true` injected by Electron main) and are single-use, time-bounded, and bound to `taskId`, `planRevision`, `workspaceId`, and `action`.

@@ -435,3 +435,23 @@ Start now with Phase 0 only. Inspect the current workspace, available environmen
 - blockers and what the owner must do to proceed.
 
 Once the owner approves Phase 1, implement the subscription proof of concept. Do not skip Phase 0/1 or fake real integration success.
+
+---
+
+## 13. Future Extensions Roadmap (Phases 15–20: Nexus AI Mobile & AI Asset Studio)
+
+### 13.1 Nexus AI Mobile Companion (Phases 15–20 — Documentation & Boundaries Only)
+A future mobile companion will allow the owner to chat with the selected Supervisor, inspect development progress, view task/review results, receive notifications, approve permitted actions, and cancel/control authorized desktop runs:
+- **Phase 15:** Secure desktop-to-mobile pairing and encrypted communication.
+- **Phase 16:** React Native / Expo mobile application.
+- **Phase 17:** Remote discussion and agent management.
+- **Phase 18:** Remote review, approvals, and notifications.
+- **Phase 19:** Remote execution security and reconnect testing.
+- **Phase 20:** Optional officially authorized cloud execution (subject to provider terms and account eligibility).
+
+**Mandatory Mobile Security Boundaries:**
+- Preserve the local-first architecture; never expose the privileged local Express server directly to the public internet.
+- The mobile client must **never** receive raw ChatGPT or Antigravity authentication tokens.
+
+### 13.2 AI Asset Studio (Preserved Roadmap Feature)
+Future authorized workflows for UI mockups, website illustrations, logos/icons, reference-image editing, and workspace-saved project assets remain preserved in the advanced roadmap, extensible via `ProviderManager` capability discovery.
