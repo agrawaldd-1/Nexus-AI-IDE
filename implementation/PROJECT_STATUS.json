@@ -1,11 +1,18 @@
 {
   "schemaVersion": 1,
   "project": "Nexus AI IDE",
-  "masterPlanVersion": "1.0",
+  "masterPlanVersion": "1.1",
   "masterPlanPath": "Nexus-AI-IDE-Master-Execution-Plan.md",
   "updatedAt": "2026-12-26",
   "currentPhase": "phase-1",
   "nextProposedPhase": "phase-2",
+  "agentArchitecture": {
+    "supervisorMode": "selectable_single_active",
+    "supportedSupervisors": ["chatgpt", "gemini", "claude"],
+    "activeSupervisorDefault": "chatgpt",
+    "fixedDeveloper": "antigravity",
+    "switchPolicy": "safe_task_boundaries_only"
+  },
   "git": {
     "initialized": true,
     "awaitingOwnerApproval": false,
@@ -35,7 +42,7 @@
   },
   "providers": {
     "chatgpt": {
-      "role": "primary_discussion_supervisor_reviewer",
+      "role": "selectable_supervisor",
       "integrationMethod": "official_siwc_open_source_oauth_pkce_responses_api",
       "docsVerified": true,
       "oidcDiscoveryVerified": true,
@@ -49,7 +56,7 @@
       "notes": "Interactive SIWC OAuth + PKCE succeeded, RS256 ID token verified, chatgpt.tokens.use.direct granted, 9 models discovered via /v1/models, streaming /v1/responses returned NEXUS_SIWC_OK with response.completed verified (36 in / 11 out tokens). Tokens stored DPAPI-encrypted outside repo."
     },
     "antigravity": {
-      "role": "implementation_developer",
+      "role": "fixed_developer",
       "integrationMethod": "official_unmodified_agy_cli_headless_stream_json",
       "targetUpgradeMethod": "agy_acp_phase_6_plus",
       "docsVerified": true,
@@ -70,14 +77,24 @@
       "notes": "All 6 live smoke tests verified. Paid overages remain disabled via ephemeral useG1Credits:false. ACP interactive approvals targeted for Phase 6+."
     },
     "gemini": {
-      "role": "optional_secondary_reviewer",
-      "integrationMethod": "none_in_mvp",
+      "role": "selectable_supervisor",
+      "integrationMethod": "official_authorized_integration_or_permitted_runtime_deferred",
       "docsVerified": true,
       "localInstalled": false,
-      "localAuthStatus": "not_applicable",
+      "localAuthStatus": "unavailable_not_validated",
       "liveInferenceVerified": false,
       "goNoGo": "disabled_deferred",
-      "notes": "Legacy gemini-cli succeeded by Antigravity CLI (agy). Deferred to Phase 9 read-only agy reviewer session (requires negative write test)."
+      "notes": "Selectable Supervisor scheduled for later phase (Phase 9) after ChatGPT+Antigravity core workflow verification. Legacy gemini-cli succeeded by Antigravity CLI (agy). Appears unavailable/requiring configuration until validated."
+    },
+    "claude": {
+      "role": "selectable_supervisor",
+      "integrationMethod": "official_anthropic_api_or_permitted_claude_code_deferred",
+      "docsVerified": false,
+      "localInstalled": false,
+      "localAuthStatus": "unavailable_not_validated",
+      "liveInferenceVerified": false,
+      "goNoGo": "disabled_deferred",
+      "notes": "Selectable Supervisor scheduled for later phase (Phase 13). Official Anthropic API or permitted unmodified Claude Code only; no credential extraction, undocumented OAuth reuse, limit bypass, or automatic paid API billing. Appears unavailable/requiring configuration until validated."
     }
   },
   "environment": {
@@ -143,7 +160,7 @@
       "id": "B-007",
       "severity": "deferred",
       "phase": "phase-9",
-      "summary": "Standalone Gemini reviewer disabled for MVP; requires verified read-only agy reviewer session or explicit owner-approved billing path."
+      "summary": "Gemini (Phase 9) and Claude (Phase 13) selectable Supervisor adapters are deferred until after Phase 1-2 core workflow validation and must appear unavailable until officially validated."
     },
     {
       "id": "B-008",

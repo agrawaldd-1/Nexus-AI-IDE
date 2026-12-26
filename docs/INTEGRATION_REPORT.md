@@ -39,7 +39,7 @@
 
 | Capability | ChatGPT (SIWC Open-Source) | Antigravity CLI Headless (`agy -p`) | Antigravity ACP (`agy acp`) | Gemini Reviewer |
 |---|---|---|---|---|
-| **Role** | Primary Discussion, Supervisor, Reviewer | Bounded Implementation / Developer | Target Phase 6+ Desktop Implementation | Optional Secondary Reviewer |
+| **Role** | Selectable Supervisor (1 of 3; validated first) | Fixed Developer Agent | Target Phase 6+ Developer Transport | Selectable Supervisor (1 of 3; deferred) |
 | **Auth Method** | OAuth 2.0 Auth Code + PKCE (`S256`) + OIDC Dynamic Public Client | Cached official `agy` Google OAuth login | Reuses cached `agy` Google OAuth login | Deferred (no free AI Pro API key) |
 | **Docs Verified (2026-12-26)** | Yes | Yes | Yes | Yes |
 | **Locally Installed** | N/A (HTTPS + loopback OAuth) | Yes (`agy.exe` v`1.6.4`, off `PATH`) | Yes (subcommand present in v`1.6.4`) | Legacy `gemini` CLI not installed |
@@ -171,7 +171,15 @@ Auth check (`agy.exe login --status`) exited `0` locally. Live headless task exe
 - **Official Evidence:** [Migrating from Gemini CLI](https://antigravity.google/docs/cli/gcli-migration) confirms legacy `gemini-cli` has been succeeded by Antigravity CLI (`agy`). Personal Google AI Pro/Ultra subscriptions do **not** grant free standalone Gemini Developer API (`GEMINI_API_KEY`) access.
 - **Decision:** **Disabled / Deferred for Phase 1–2 MVP.**
 - **Future Supported Path (Phase 9):** Spawn a separate, bounded read-only Antigravity CLI reviewer session (`--mode plan` + ephemeral `--settings` denying `write_file(*)`, `edit_file(*)`, `run_command(*)`, validated by negative write test) with its own `conversation_id`, sharing the personal Antigravity quota pool—or allow explicit opt-in API key only with separate owner billing approval.
-- **MVP Fallback:** ChatGPT serves as primary Supervisor and Reviewer; Antigravity serves as Developer.
+- **MVP Rollout Note:** Phases 1–2 validate **ChatGPT** (first selectable Supervisor) + **Google Antigravity** (fixed Developer Agent). ChatGPT is not permanently fixed as the sole Supervisor; **Google Gemini** and **Claude** plug into the same `ProviderAdapter v1` contract once validated in later phases.
+
+## 5b. Claude Selectable Supervisor Status (Deferred)
+
+- **Role:** Selectable Supervisor (`1` of `3` alongside ChatGPT and Google Gemini).
+- **Permitted Integration Methods:** Official **Anthropic API** or a **permitted, unmodified Claude Code integration** only.
+- **Prohibited Methods:** Never extract credentials, reuse undocumented OAuth tokens, bypass subscription limits, or automatically enable paid API billing.
+- **Current Status:** **Unavailable / Deferred** (scheduled for later phase after Phases 1–2 core workflow validation; docs verification, auth, and live testing have not been started yet).
+- **UI Behavior:** Must appear in the Supervisor selector as **unavailable / requiring configuration** until implemented and live-verified.
 
 ---
 
