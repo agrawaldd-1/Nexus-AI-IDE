@@ -8,6 +8,7 @@ import {
   FolderOpen,
   GitBranch,
   Image as ImageIcon,
+  ListPlus,
   Lock,
   MessageSquarePlus,
   PanelRightClose,
@@ -24,6 +25,7 @@ import {
 import { desktopApi } from '../../services/desktop-api.js';
 import { useAppStore } from '../../stores/app-store.js';
 import { useChatStore } from '../../stores/chat-store.js';
+import { useOrchestrationStore } from '../../stores/orchestration-store.js';
 import { useWorkspaceStore } from '../../stores/workspace-store.js';
 import { SafeMarkdown } from '../../components/SafeMarkdown.jsx';
 
@@ -32,6 +34,7 @@ const SENSITIVE_NAME_RE = /(^\.env(\.|$)|\.pem$|\.key$|id_rsa|credentials|secret
 export function DiscussionPage() {
   const { providers, settings, setActiveNav } = useAppStore();
   const { activeWorkspace: workspace, activeTabPath: activeTab, openTabs } = useWorkspaceStore();
+  const { proposeTask } = useOrchestrationStore();
   const {
     conversations,
     activeConversation,
@@ -71,6 +74,12 @@ export function DiscussionPage() {
   const [editingTitle, setEditingTitle] = useState('');
   const [confirmDeleteId, setConfirmDeleteId] = useState(null);
   const [attachError, setAttachError] = useState(null);
+  const [showProposalModal, setShowProposalModal] = useState(false);
+  const [taskTitle, setTaskTitle] = useState('');
+  const [taskObjective, setTaskObjective] = useState('');
+  const [taskAllowedPaths, setTaskAllowedPaths] = useState('.');
+  const [taskCriteria, setTaskCriteria] = useState('Implementation matches objective\nUnit tests pass');
+  const [proposing, setProposing] = useState(false);
 
   const messagesEndRef = useRef(null);
   const fileInputRef = useRef(null);
@@ -173,6 +182,50 @@ export function DiscussionPage() {
       }
     };
     reader.readAsDataURL(file);
+  };
+
+  const handleOpenProposal = () => {
+    const lastAssistant = [...(activeConversation?.messages || [])]
+      .reverse()
+      .find((m) => m.role === 'assistant' && m.content);
+    const lastUser = [...(activeConversation?.messages || [])]
+      .reverse()
+      .find((m) => m.role === 'user' && m.content);
+    setTaskTitle((lastUser?.content || activeConversation?.title || 'Implement task').slice(0, 80));
+    setTaskObjective(
+      (lastAssistant?.content || lastUser?.content || 'Implement the discussed feature safely.').slice(
+        0,
+        1200,
+      ),
+    );
+    setShowProposalModal(true);
+  };
+
+  const handleSubmitProposal = async (e) => {
+    e.preventDefault();
+    if (!workspace || !taskTitle.trim() || !taskObjective.trim()) return;
+    setProposing(true);
+    try {
+      await proposeTask({
+        workspaceId: workspace.id,
+        workspacePath: workspace.path,
+        title: taskTitle.trim(),
+        objective: taskObjective.trim(),
+        allowedPaths: taskAllowedPaths
+          .split(',')
+          .map((s) => s.trim())
+          .filter(Boolean),
+        acceptanceCriteria: taskCriteria
+          .split('\n')
+          .map((s) => s.trim())
+          .filter(Boolean),
+        verification: [{ type: 'test', commandId: 'node-test', required: true }],
+      });
+      setShowProposalModal(false);
+      setActiveNav('agent-control');
+    } finally {
+      setProposing(false);
+    }
   };
 
   const chatgptConnected = providers.find((p) => p.id === 'chatgpt')?.connectionStatus === 'connected';
@@ -319,6 +372,21 @@ export function DiscussionPage() {
           </div>
 
           <div className="flex items-center gap-2">
+            <button
+              type="button"
+              data-testid="create-task-proposal-btn"
+              disabled={!workspace}
+              onClick={handleOpenProposal}
+              title={
+                workspace
+                  ? 'Generate a structured TaskSpec proposal (requires approval before execution)'
+                  : 'Open a workspace first to propose an implementation task'
+              }
+              className="inline-flex items-center gap-1.5 rounded border border-[var(--nexus-accent)]/50 bg-[var(--nexus-accent-soft)] px-2.5 py-1 text-[11px] font-semibold text-[var(--nexus-accent)] hover:bg-[var(--nexus-accent)]/20 disabled:cursor-not-allowed disabled:opacity-40"
+            >
+              <ListPlus className="h-3.5 w-3.5" />
+              Create implementation task
+            </button>
             {/* Supervisor Selector */}
             <select
               aria-label="Supervisor Provider"
@@ -602,6 +670,91 @@ export function DiscussionPage() {
           </div>
         </div>
       </div>
+
+      {/* TaskSpec Proposal Modal (Read-Only -> Proposed Task -> Approval -> Execution) */}
+      {showProposalModal && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/65 p-4">
+          <form
+            onSubmit={handleSubmitProposal}
+            data-testid="task-proposal-modal"
+            className="w-full max-w-lg rounded-xl border border-[var(--nexus-border)] bg-[var(--nexus-panel)] p-5 space-y-3 shadow-2xl"
+          >
+            <div className="flex items-center justify-between">
+              <h2 className="text-sm font-semibold text-[#F1F5F9]">
+                Create Implementation Task Proposal
+              </h2>
+              <button
+                type="button"
+                onClick={() => setShowProposalModal(false)}
+                className="text-[var(--nexus-muted)] hover:text-[#F1F5F9]"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+            <p className="text-[11px] text-[var(--nexus-muted)]">
+              Generates a schema-validated TaskSpec proposal. Antigravity will not start until you
+              explicitly approve the task in Agent Control or Approvals.
+            </p>
+            <label className="block space-y-1 text-xs">
+              <span className="text-[var(--nexus-muted)]">Task Title</span>
+              <input
+                type="text"
+                required
+                data-testid="proposal-title-input"
+                value={taskTitle}
+                onChange={(e) => setTaskTitle(e.target.value)}
+                className="w-full rounded border border-[var(--nexus-border)] bg-[#0E151E] px-2.5 py-1.5 text-xs text-[#F1F5F9]"
+              />
+            </label>
+            <label className="block space-y-1 text-xs">
+              <span className="text-[var(--nexus-muted)]">Objective</span>
+              <textarea
+                rows={3}
+                required
+                data-testid="proposal-objective-input"
+                value={taskObjective}
+                onChange={(e) => setTaskObjective(e.target.value)}
+                className="w-full rounded border border-[var(--nexus-border)] bg-[#0E151E] px-2.5 py-1.5 text-xs text-[#F1F5F9]"
+              />
+            </label>
+            <label className="block space-y-1 text-xs">
+              <span className="text-[var(--nexus-muted)]">Allowed Paths (comma-separated)</span>
+              <input
+                type="text"
+                value={taskAllowedPaths}
+                onChange={(e) => setTaskAllowedPaths(e.target.value)}
+                className="w-full rounded border border-[var(--nexus-border)] bg-[#0E151E] px-2.5 py-1.5 font-mono text-xs text-[#F1F5F9]"
+              />
+            </label>
+            <label className="block space-y-1 text-xs">
+              <span className="text-[var(--nexus-muted)]">Acceptance Criteria (one per line)</span>
+              <textarea
+                rows={2}
+                value={taskCriteria}
+                onChange={(e) => setTaskCriteria(e.target.value)}
+                className="w-full rounded border border-[var(--nexus-border)] bg-[#0E151E] px-2.5 py-1.5 text-xs text-[#F1F5F9]"
+              />
+            </label>
+            <div className="flex justify-end gap-2 pt-2">
+              <button
+                type="button"
+                onClick={() => setShowProposalModal(false)}
+                className="rounded border border-[var(--nexus-border)] px-3 py-1.5 text-xs text-[var(--nexus-muted)]"
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                disabled={proposing}
+                data-testid="submit-proposal-btn"
+                className="rounded bg-[var(--nexus-accent)] px-3.5 py-1.5 text-xs font-semibold text-[#081217] hover:opacity-90 disabled:opacity-50"
+              >
+                {proposing ? 'Creating Proposal...' : 'Create Proposal & Review'}
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
 
       {/* Right Workspace Context Panel */}
       {showContextPanel && (

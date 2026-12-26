@@ -1,156 +1,204 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   AlertTriangle,
   Bot,
   CheckCircle2,
   ClipboardCheck,
+  FileCode2,
   FolderTree,
   Play,
+  RefreshCw,
+  ShieldAlert,
+  Square,
   Terminal,
+  XCircle,
 } from 'lucide-react';
 import { useAppStore } from '../stores/app-store.js';
+import { useOrchestrationStore } from '../stores/orchestration-store.js';
 import { useWorkspaceStore } from '../stores/workspace-store.js';
 
-export function AgentControlPage() {
-  const { runs, providers, settings, triggerMockDemoRun } = useAppStore();
-  const { activeWorkspace } = useWorkspaceStore();
-  const [triggering, setTriggering] = useState(false);
+function statusTone(status) {
+  if (status === 'TASK_VERIFIED' || status === 'PASS' || status === 'completed') {
+    return 'bg-emerald-500/15 text-emerald-300';
+  }
+  if (status === 'CANCELED' || status === 'BLOCKED' || status === 'FAILED') {
+    return 'bg-red-500/15 text-red-300';
+  }
+  if (
+    status === 'AWAITING_VERIFICATION_APPROVAL' ||
+    status === 'CORRECTION_REQUIRED' ||
+    status === 'CHANGES_REQUIRED'
+  ) {
+    return 'bg-amber-500/15 text-amber-300';
+  }
+  return 'bg-[#20E3B2]/15 text-[#20E3B2]';
+}
 
-  const handleRunMock = async () => {
-    setTriggering(true);
-    try {
-      await triggerMockDemoRun();
-    } finally {
-      setTriggering(false);
-    }
-  };
+export function AgentControlPage() {
+  const { runs: mockRuns, providers, settings, triggerMockDemoRun } = useAppStore();
+  const { activeWorkspace } = useWorkspaceStore();
+  const {
+    liveRuns,
+    activeRun,
+    activeTask,
+    approvals,
+    evidence,
+    streamLog,
+    busyAction,
+    error,
+    refreshAll,
+    selectRun,
+    resolveApproval,
+    startApprovedTask,
+    verifyRun,
+    reviewRun,
+    cancelRun,
+  } = useOrchestrationStore();
+
+  const [modeTab, setModeTab] = useState('live');
+  const [triggeringMock, setTriggeringMock] = useState(false);
+
+  useEffect(() => {
+    refreshAll(activeWorkspace?.id);
+  }, [activeWorkspace?.id]);
 
   const chatgpt = providers.find((p) => p.id === 'chatgpt');
   const antigravity = providers.find((p) => p.id === 'antigravity');
-  const gemini = providers.find((p) => p.id === 'gemini');
-  const activeRun = runs[0];
-  const activeTask = activeRun?.tasks?.[0];
+  const pendingApprovals = approvals.filter((a) => a.status === 'Pending');
+  const pendingDispatch = pendingApprovals.find((a) => a.action === 'developer_task_dispatch');
+  const pendingVerify = pendingApprovals.find(
+    (a) => a.action === 'verification_command_execution' && a.runId === activeRun?.runId,
+  );
+
+  const isRunning =
+    activeRun &&
+    (activeRun.status === 'IMPLEMENTING' ||
+      activeRun.status === 'VERIFYING' ||
+      activeRun.status === 'REVIEWING');
+
+  const handleApproveAndStart = async (approval) => {
+    await resolveApproval(approval.approvalId, 'approve');
+    await startApprovedTask(
+      approval.taskId,
+      approval.approvalId,
+      settings.defaultSupervisor || 'chatgpt',
+    );
+  };
+
+  const handleApproveAndVerify = async (approval) => {
+    await resolveApproval(approval.approvalId, 'approve');
+    await verifyRun(activeRun.runId, approval.approvalId);
+  };
+
+  const handleRunMock = async () => {
+    setTriggeringMock(true);
+    try {
+      await triggerMockDemoRun();
+    } finally {
+      setTriggeringMock(false);
+    }
+  };
 
   return (
     <div className="mx-auto max-w-6xl space-y-4">
-      {/* Honest MOCK Banner */}
-      <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[#F59E0B]/40 bg-[#F59E0B]/10 px-4 py-3">
-        <div className="flex items-center gap-2.5 text-xs">
-          <AlertTriangle size={16} className="shrink-0 text-[#F59E0B]" />
-          <div>
-            <strong className="font-semibold text-[#FDE68A]">MOCK DEMONSTRATION MODE:</strong>{' '}
-            <span className="text-slate-200">
-              Live desktop developer execution is scheduled for Phase 6. Timeline entries below are simulated{' '}
-              <code className="rounded bg-[#0B1016] px-1 py-0.5 font-mono text-[11px]">MOCK</code>{' '}
-              events.
-            </span>
-          </div>
+      {/* Mode Switcher: Live Desktop Execution vs Mock Demo */}
+      <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[var(--nexus-border)] bg-[var(--nexus-panel)] px-4 py-3">
+        <div className="flex items-center gap-2">
+          <button
+            type="button"
+            onClick={() => setModeTab('live')}
+            className={`rounded-lg px-3 py-1.5 text-xs font-semibold ${
+              modeTab === 'live'
+                ? 'bg-[var(--nexus-accent)] text-[#081217]'
+                : 'bg-[#0E151E] text-[var(--nexus-muted)] hover:text-[#F1F5F9]'
+            }`}
+          >
+            Live Execution &amp; Review
+          </button>
+          <button
+            type="button"
+            onClick={() => setModeTab('mock')}
+            className={`rounded-lg px-3 py-1.5 text-xs font-semibold ${
+              modeTab === 'mock'
+                ? 'bg-amber-400 text-[#081217]'
+                : 'bg-[#0E151E] text-[var(--nexus-muted)] hover:text-[#F1F5F9]'
+            }`}
+          >
+            MOCK Demonstration
+          </button>
         </div>
-        <button
-          type="button"
-          onClick={handleRunMock}
-          disabled={triggering}
-          className="flex shrink-0 items-center gap-1.5 rounded-lg bg-[var(--nexus-accent)] px-3.5 py-1.5 text-xs font-semibold text-[#081217] hover:opacity-90 disabled:opacity-50"
-        >
-          <Play size={13} />
-          {triggering ? 'Emitting...' : 'Emit Mock Run Events'}
-        </button>
+
+        <div className="flex items-center gap-2">
+          <button
+            type="button"
+            onClick={() => refreshAll(activeWorkspace?.id)}
+            className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--nexus-border)] bg-[#0E151E] px-2.5 py-1.5 text-xs text-[#F1F5F9] hover:border-[var(--nexus-accent)]"
+          >
+            <RefreshCw size={13} />
+            Refresh
+          </button>
+          {isRunning && (
+            <button
+              type="button"
+              data-testid="cancel-active-run-btn"
+              disabled={busyAction === 'cancel'}
+              onClick={() => cancelRun(activeRun.runId)}
+              className="inline-flex items-center gap-1.5 rounded-lg bg-red-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-red-500 disabled:opacity-50"
+            >
+              <Square size={12} />
+              {busyAction === 'cancel' ? 'Canceling...' : 'Stop Run'}
+            </button>
+          )}
+        </div>
       </div>
 
-      {/* 3-Column Agent Collaboration Layout */}
-      <div className="grid gap-4 lg:grid-cols-12">
-        {/* Left: Project Roster & Agents */}
-        <aside className="space-y-4 lg:col-span-3">
-          <div className="rounded-xl border border-[var(--nexus-border)] bg-[var(--nexus-panel)] p-3.5 space-y-2.5">
-            <div className="flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wider text-[var(--nexus-muted)]">
-              <FolderTree size={13} className="text-[var(--nexus-accent)]" />
-              Project Roster
-            </div>
-            <div className="rounded-lg border border-[var(--nexus-accent)]/40 bg-[#0E1B20] px-3 py-2 text-xs font-medium text-[#F1F5F9]">
-              {activeWorkspace ? activeWorkspace.name : 'Demo Project (MOCK)'}
-            </div>
-          </div>
+      {error && (
+        <div className="rounded-lg border border-red-500/40 bg-red-500/10 px-3 py-2 text-xs text-red-300">
+          {error}
+        </div>
+      )}
 
-          <div className="rounded-xl border border-[var(--nexus-border)] bg-[var(--nexus-panel)] p-3.5 space-y-2.5">
-            <div className="text-[11px] font-semibold uppercase tracking-wider text-[var(--nexus-muted)]">
-              Agents
-            </div>
-            <div className="space-y-2 text-xs">
-              <div className="flex items-center justify-between rounded-lg border border-[var(--nexus-border)] bg-[#0E151E] px-3 py-2">
-                <div>
-                  <div className="font-semibold text-[#F1F5F9]">ChatGPT</div>
-                  <div className="text-[10px] text-violet-300">Supervisor</div>
-                </div>
-                <span className="text-[10px] text-emerald-300">
-                  ● {chatgpt?.connectionStatus ?? 'connected'}
-                </span>
-              </div>
-              <div className="flex items-center justify-between rounded-lg border border-[var(--nexus-border)] bg-[#0E151E] px-3 py-2">
-                <div>
-                  <div className="font-semibold text-[#F1F5F9]">Antigravity</div>
-                  <div className="text-[10px] text-teal-300">Fixed Developer</div>
-                </div>
-                <span className="text-[10px] text-emerald-300">
-                  ● {antigravity?.connectionStatus ?? 'connected'}
-                </span>
-              </div>
-              <div className="flex items-center justify-between rounded-lg border border-[var(--nexus-border)] bg-[#0E151E]/60 px-3 py-2 opacity-70">
-                <div>
-                  <div className="font-semibold text-slate-300">Gemini</div>
-                  <div className="text-[10px] text-slate-400">Optional Supervisor</div>
-                </div>
-                <span className="text-[10px] text-slate-400">
-                  {gemini?.connectionStatus ?? 'unavailable'}
-                </span>
+      {modeTab === 'mock' ? (
+        <div className="space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[#F59E0B]/40 bg-[#F59E0B]/10 px-4 py-3">
+            <div className="flex items-center gap-2.5 text-xs">
+              <AlertTriangle size={16} className="shrink-0 text-[#F59E0B]" />
+              <div>
+                <strong className="font-semibold text-[#FDE68A]">MOCK DEMONSTRATION MODE:</strong>{' '}
+                Simulated timeline events below are labeled{' '}
+                <code className="rounded bg-[#0B1016] px-1 py-0.5 font-mono text-[11px]">MOCK</code>.
               </div>
             </div>
+            <button
+              type="button"
+              onClick={handleRunMock}
+              disabled={triggeringMock}
+              className="flex shrink-0 items-center gap-1.5 rounded-lg bg-[var(--nexus-accent)] px-3.5 py-1.5 text-xs font-semibold text-[#081217] hover:opacity-90 disabled:opacity-50"
+            >
+              <Play size={13} />
+              {triggeringMock ? 'Emitting...' : 'Emit Mock Run Events'}
+            </button>
           </div>
-        </aside>
-
-        {/* Center: Agent Collaboration Timeline */}
-        <section className="rounded-xl border border-[var(--nexus-border)] bg-[var(--nexus-panel)] p-4 lg:col-span-6 space-y-4">
-          <div className="flex items-center justify-between border-b border-[var(--nexus-border)] pb-3">
-            <div>
-              <h1 className="text-sm font-semibold text-[#F1F5F9]">Agent Collaboration (MOCK)</h1>
-              <p className="text-[11px] text-[var(--nexus-muted)]">
-                Simulated multi-agent task, review, correction, and verification timeline
-              </p>
-            </div>
-            {activeRun && (
-              <span className="rounded bg-[#F59E0B]/20 px-2 py-0.5 font-mono text-[10px] font-semibold text-[#F59E0B]">
-                MOCK · {activeRun.runId}
-              </span>
-            )}
-          </div>
-
-          {runs.map((run) => (
-            <div key={run.runId} className="space-y-4">
-              {run.tasks.map((task) => (
-                <ol
-                  key={task.taskId}
-                  className="relative space-y-3 border-l border-[var(--nexus-border)] pl-5"
-                >
-                  {task.timeline.map((item, idx) => (
-                    <li key={`${item.step}-${idx}`} className="relative">
-                      <span
-                        className={`absolute -left-[25px] top-1.5 h-2.5 w-2.5 rounded-full border border-[#0B1016] ${
-                          item.actor === 'supervisor'
-                            ? 'bg-violet-400'
-                            : item.actor === 'developer'
-                              ? 'bg-[#20E3B2]'
-                              : 'bg-emerald-400'
-                        }`}
-                      />
-                      <div className="rounded-lg border border-[var(--nexus-border)] bg-[#0E151E] p-3 text-xs">
-                        <div className="flex items-center justify-between gap-2">
-                          <span className="font-semibold text-[#F1F5F9]">
-                            {idx + 1}. {item.step}
-                          </span>
-                          <span className="rounded bg-[#17212C] px-1.5 py-0.5 font-mono text-[10px] text-[var(--nexus-muted)]">
-                            {item.actor}
-                          </span>
-                        </div>
-                        <p className="mt-1 text-[11px] text-[var(--nexus-muted)]">{item.detail}</p>
+          {mockRuns.map((run) => (
+            <div
+              key={run.runId}
+              className="rounded-xl border border-[var(--nexus-border)] bg-[var(--nexus-panel)] p-4 space-y-3"
+            >
+              <div className="flex items-center justify-between text-xs">
+                <span className="font-semibold text-[#F1F5F9]">Agent Collaboration (MOCK)</span>
+                <span className="rounded bg-[#F59E0B]/20 px-2 py-0.5 font-mono text-[10px] font-semibold text-[#F59E0B]">
+                  MOCK · {run.runId}
+                </span>
+              </div>
+              {run.tasks.map((t) => (
+                <ol key={t.taskId} className="space-y-2 border-l border-[var(--nexus-border)] pl-4">
+                  {t.timeline.map((item, idx) => (
+                    <li key={`${item.step}-${idx}`} className="rounded-lg bg-[#0E151E] p-2.5 text-xs">
+                      <div className="font-semibold text-[#F1F5F9]">
+                        {idx + 1}. {item.step}
+                      </div>
+                      <div className="text-[11px] text-[var(--nexus-muted)]">
+                        {item.actor} — {item.summary || item.detail}
                       </div>
                     </li>
                   ))}
@@ -158,47 +206,299 @@ export function AgentControlPage() {
               ))}
             </div>
           ))}
-        </section>
+        </div>
+      ) : (
+        <div className="grid gap-4 lg:grid-cols-12">
+          {/* Left: Workspace, Agents & Run History */}
+          <aside className="space-y-4 lg:col-span-3">
+            <div className="rounded-xl border border-[var(--nexus-border)] bg-[var(--nexus-panel)] p-3.5 space-y-2">
+              <div className="flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wider text-[var(--nexus-muted)]">
+                <FolderTree size={13} className="text-[var(--nexus-accent)]" />
+                Workspace &amp; Agents
+              </div>
+              <div className="rounded-lg border border-[var(--nexus-accent)]/40 bg-[#0E1B20] px-3 py-2 text-xs font-medium text-[#F1F5F9]">
+                {activeWorkspace ? activeWorkspace.name : 'No workspace open'}
+              </div>
+              <div className="space-y-1.5 text-xs">
+                <div className="flex justify-between rounded bg-[#0E151E] px-2.5 py-1.5">
+                  <span className="text-violet-300">Supervisor: ChatGPT</span>
+                  <span className="text-[10px] text-emerald-300">
+                    {chatgpt?.connectionStatus ?? 'unknown'}
+                  </span>
+                </div>
+                <div className="flex justify-between rounded bg-[#0E151E] px-2.5 py-1.5">
+                  <span className="text-teal-300">Developer: Antigravity</span>
+                  <span className="text-[10px] text-emerald-300">
+                    {antigravity?.connectionStatus ?? 'unknown'}
+                  </span>
+                </div>
+              </div>
+            </div>
 
-        {/* Right: Current Task & Verification Evidence */}
-        <aside className="rounded-xl border border-[var(--nexus-border)] bg-[var(--nexus-panel)] p-4 lg:col-span-3 space-y-4">
-          <div className="flex items-center justify-between">
-            <h2 className="flex items-center gap-1.5 text-xs font-semibold text-[#F1F5F9]">
+            <div className="rounded-xl border border-[var(--nexus-border)] bg-[var(--nexus-panel)] p-3.5 space-y-2">
+              <div className="text-[11px] font-semibold uppercase tracking-wider text-[var(--nexus-muted)]">
+                Runs ({liveRuns.length})
+              </div>
+              {liveRuns.length === 0 ? (
+                <p className="text-[11px] text-[var(--nexus-muted)]">
+                  No live runs yet. Propose a task from Discussion.
+                </p>
+              ) : (
+                <div className="space-y-1.5 max-h-64 overflow-y-auto">
+                  {liveRuns.map((r) => (
+                    <button
+                      key={r.runId}
+                      type="button"
+                      onClick={() => selectRun(r.runId)}
+                      className={`w-full rounded-lg border p-2 text-left text-xs ${
+                        activeRun?.runId === r.runId
+                          ? 'border-[var(--nexus-accent)] bg-[#0E1E24]'
+                          : 'border-[var(--nexus-border)] bg-[#0E151E]'
+                      }`}
+                    >
+                      <div className="flex items-center justify-between">
+                        <span className="font-mono text-[11px]">{r.runId}</span>
+                        <span className={`rounded px-1.5 py-0.5 text-[10px] ${statusTone(r.status)}`}>
+                          {r.status}
+                        </span>
+                      </div>
+                      <div className="mt-0.5 text-[10px] text-[var(--nexus-muted)]">
+                        Attempt {r.attempt}
+                      </div>
+                    </button>
+                  ))}
+                </div>
+              )}
+            </div>
+          </aside>
+
+          {/* Center: Pending Approvals + Live Collaboration & Evidence */}
+          <section className="space-y-4 lg:col-span-6">
+            {/* Pending Dispatch or Verification Approvals */}
+            {pendingDispatch && (
+              <div
+                data-testid="pending-dispatch-approval"
+                className="rounded-xl border border-amber-500/40 bg-amber-500/10 p-4 space-y-2.5"
+              >
+                <div className="flex items-center justify-between">
+                  <span className="flex items-center gap-1.5 text-xs font-semibold text-amber-200">
+                    <ShieldAlert size={15} />
+                    Approval Required: Developer Task Dispatch
+                  </span>
+                  <span className="font-mono text-[10px] text-amber-300">
+                    {pendingDispatch.taskId}
+                  </span>
+                </div>
+                <p className="text-xs text-slate-200">{pendingDispatch.reason}</p>
+                <div className="font-mono text-[11px] text-[var(--nexus-muted)]">
+                  Allowed Scope: {pendingDispatch.affectedPaths?.join(', ')}
+                </div>
+                <div className="flex items-center gap-2 pt-1">
+                  <button
+                    type="button"
+                    data-testid="approve-start-task-btn"
+                    disabled={Boolean(busyAction)}
+                    onClick={() => handleApproveAndStart(pendingDispatch)}
+                    className="inline-flex items-center gap-1.5 rounded-lg bg-[var(--nexus-accent)] px-3 py-1.5 text-xs font-semibold text-[#081217] hover:opacity-90 disabled:opacity-50"
+                  >
+                    <Play size={13} />
+                    Approve &amp; Start Antigravity
+                  </button>
+                  <button
+                    type="button"
+                    disabled={Boolean(busyAction)}
+                    onClick={() => resolveApproval(pendingDispatch.approvalId, 'deny')}
+                    className="inline-flex items-center gap-1.5 rounded-lg border border-red-500/40 px-3 py-1.5 text-xs text-red-300 hover:bg-red-500/10"
+                  >
+                    <XCircle size={13} />
+                    Deny
+                  </button>
+                </div>
+              </div>
+            )}
+
+            {pendingVerify && activeRun && (
+              <div
+                data-testid="pending-verify-approval"
+                className="rounded-xl border border-amber-500/40 bg-amber-500/10 p-4 space-y-2.5"
+              >
+                <div className="flex items-center gap-1.5 text-xs font-semibold text-amber-200">
+                  <Terminal size={15} />
+                  Approval Required: Isolated Verification ({pendingVerify.commandOrOperation})
+                </div>
+                <p className="text-xs text-slate-200">{pendingVerify.reason}</p>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    data-testid="approve-verify-run-btn"
+                    disabled={Boolean(busyAction)}
+                    onClick={() => handleApproveAndVerify(pendingVerify)}
+                    className="inline-flex items-center gap-1.5 rounded-lg bg-[var(--nexus-accent)] px-3 py-1.5 text-xs font-semibold text-[#081217] hover:opacity-90 disabled:opacity-50"
+                  >
+                    <CheckCircle2 size={13} />
+                    Approve &amp; Run Isolated Tests
+                  </button>
+                  <button
+                    type="button"
+                    disabled={Boolean(busyAction)}
+                    onClick={() => resolveApproval(pendingVerify.approvalId, 'deny')}
+                    className="inline-flex items-center gap-1.5 rounded-lg border border-red-500/40 px-3 py-1.5 text-xs text-red-300"
+                  >
+                    Deny
+                  </button>
+                </div>
+              </div>
+            )}
+
+            {/* Active Run Detail */}
+            <div className="rounded-xl border border-[var(--nexus-border)] bg-[var(--nexus-panel)] p-4 space-y-4">
+              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--nexus-border)] pb-3">
+                <div>
+                  <h1 className="text-sm font-semibold text-[#F1F5F9]">
+                    {activeTask?.title || 'Live Agent Control'}
+                  </h1>
+                  <p className="text-[11px] text-[var(--nexus-muted)]">
+                    {activeTask?.objective || 'Select or propose a task from Discussion to begin.'}
+                  </p>
+                </div>
+                {activeRun && (
+                  <span
+                    data-testid="active-run-status"
+                    className={`rounded-full px-2.5 py-0.5 text-[11px] font-semibold ${statusTone(
+                      activeRun.status,
+                    )}`}
+                  >
+                    {activeRun.status}
+                  </span>
+                )}
+              </div>
+
+              {activeRun?.status === 'AWAITING_REVIEW' && (
+                <button
+                  type="button"
+                  data-testid="run-supervisor-review-btn"
+                  disabled={busyAction === 'review'}
+                  onClick={() => reviewRun(activeRun.runId)}
+                  className="inline-flex items-center gap-1.5 rounded-lg bg-violet-500 px-3.5 py-2 text-xs font-semibold text-white hover:bg-violet-400 disabled:opacity-50"
+                >
+                  <Bot size={14} />
+                  {busyAction === 'review' ? 'Reviewing Evidence...' : 'Run Supervisor Review (ChatGPT)'}
+                </button>
+              )}
+
+              {/* Independently Collected Evidence */}
+              {evidence?.evidence && (
+                <div className="rounded-lg border border-[var(--nexus-border)] bg-[#0E151E] p-3 space-y-2 text-xs">
+                  <div className="flex items-center justify-between">
+                    <span className="flex items-center gap-1.5 font-semibold text-[#F1F5F9]">
+                      <FileCode2 size={14} className="text-[var(--nexus-accent)]" />
+                      Independently Collected Changed Files ({evidence.evidence.actualChangedFiles?.length ?? 0})
+                    </span>
+                  </div>
+                  <div className="flex flex-wrap gap-1.5">
+                    {(evidence.evidence.actualChangedFiles ?? []).map((f) => (
+                      <span
+                        key={f}
+                        className="rounded bg-[#17212C] px-2 py-0.5 font-mono text-[11px] text-[var(--nexus-accent)]"
+                      >
+                        {f}
+                      </span>
+                    ))}
+                  </div>
+                  {evidence.evidence.gitDiff && (
+                    <pre className="max-h-40 overflow-auto rounded bg-[#080C11] p-2.5 font-mono text-[11px] text-slate-300">
+                      {evidence.evidence.gitDiff}
+                    </pre>
+                  )}
+                </div>
+              )}
+
+              {/* Verification Results */}
+              {(activeRun?.verificationResults ?? []).length > 0 && (
+                <div className="rounded-lg border border-[var(--nexus-border)] bg-[#0E151E] p-3 space-y-2 text-xs">
+                  <div className="font-semibold text-[#F1F5F9]">Independent Verification Results</div>
+                  {activeRun.verificationResults.map((v) => (
+                    <div key={v.verificationId} className="space-y-1.5">
+                      <div className="flex items-center justify-between">
+                        <span className="font-mono text-[11px]">{v.commandDisplay}</span>
+                        <span
+                          className={`rounded px-2 py-0.5 font-mono text-[10px] ${
+                            v.passed
+                              ? 'bg-emerald-500/15 text-emerald-300'
+                              : 'bg-red-500/15 text-red-300'
+                          }`}
+                        >
+                          exit {v.exitCode} ({v.passed ? 'PASSED' : 'FAILED'})
+                        </span>
+                      </div>
+                      {(v.stdoutExcerpt || v.stderrExcerpt) && (
+                        <pre className="max-h-32 overflow-auto rounded bg-[#080C11] p-2 font-mono text-[10px] text-slate-300">
+                          {v.stdoutExcerpt || v.stderrExcerpt}
+                        </pre>
+                      )}
+                    </div>
+                  ))}
+                </div>
+              )}
+
+              {/* Supervisor Review Assessment */}
+              {activeRun?.reviewResult && (
+                <div
+                  data-testid="supervisor-review-card"
+                  className="rounded-lg border border-violet-500/30 bg-[#151424] p-3 space-y-2 text-xs"
+                >
+                  <div className="flex items-center justify-between">
+                    <span className="font-semibold text-violet-200">Supervisor Review Assessment</span>
+                    <span className={`rounded px-2 py-0.5 text-[10px] font-semibold ${statusTone(activeRun.reviewResult.verdict)}`}>
+                      {activeRun.reviewResult.verdict}
+                    </span>
+                  </div>
+                  <p className="text-[11px] text-slate-300">{activeRun.reviewResult.nextAction}</p>
+                  {(activeRun.reviewResult.findings ?? []).map((f, i) => (
+                    <div key={i} className="rounded bg-[#0E151E] p-2 text-[11px]">
+                      <div className="font-mono text-amber-300">
+                        [{f.severity}] {f.path} — {f.criterion}
+                      </div>
+                      <div className="text-slate-300">{f.evidence}</div>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          </section>
+
+          {/* Right: Live Event Stream */}
+          <aside className="rounded-xl border border-[var(--nexus-border)] bg-[var(--nexus-panel)] p-4 lg:col-span-3 space-y-3">
+            <div className="flex items-center gap-1.5 text-xs font-semibold text-[#F1F5F9]">
               <ClipboardCheck size={14} className="text-[var(--nexus-accent)]" />
-              Current Task (MOCK)
-            </h2>
-            <span className="text-[11px] font-mono text-[var(--nexus-accent)]">
-              {settings.defaultSupervisor?.toUpperCase()}
-            </span>
-          </div>
-
-          <div className="rounded-lg border border-[var(--nexus-border)] bg-[#0E151E] p-3 text-xs space-y-2">
-            <div className="font-semibold text-[#F1F5F9]">
-              {activeTask?.title || 'Bounded Demo Task'}
+              Live Event Stream
             </div>
-            <div className="h-1.5 w-full overflow-hidden rounded-full bg-[#1F2B38]">
-              <div className="h-full w-full bg-[var(--nexus-accent)]" />
+            <div className="max-h-[460px] space-y-1.5 overflow-y-auto">
+              {(activeRun?.events?.length ? [...activeRun.events].reverse() : streamLog).length === 0 ? (
+                <p className="text-[11px] text-[var(--nexus-muted)]">
+                  Waiting for task or agent events...
+                </p>
+              ) : (
+                (activeRun?.events?.length ? [...activeRun.events].reverse() : streamLog)
+                  .slice(0, 30)
+                  .map((ev) => (
+                    <div
+                      key={ev.eventId}
+                      className="rounded border border-[var(--nexus-border)] bg-[#0E151E] p-2 text-[11px]"
+                    >
+                      <div className="flex items-center justify-between font-mono text-[10px] text-[var(--nexus-accent)]">
+                        <span>{ev.type}</span>
+                        <span className="text-[var(--nexus-muted)]">
+                          {ev.timestamp?.slice(11, 19)}
+                        </span>
+                      </div>
+                    </div>
+                  ))
+              )}
             </div>
-            <div className="flex items-center justify-between text-[11px] text-emerald-300">
-              <span className="flex items-center gap-1">
-                <CheckCircle2 size={12} />
-                {activeTask?.status || 'VERIFIED (MOCK)'}
-              </span>
-              <span>{activeTask?.attempts ?? 2} attempts</span>
-            </div>
-          </div>
-
-          <div className="rounded-lg border border-[var(--nexus-border)] bg-[#0E151E] p-3 text-[11px] space-y-1.5">
-            <div className="flex items-center gap-1.5 font-semibold text-[#F1F5F9]">
-              <Terminal size={13} className="text-[var(--nexus-accent)]" />
-              Phase 6 Execution Gate
-            </div>
-            <p className="text-[var(--nexus-muted)]">
-              Real Antigravity dispatch, live diffs, and Pause/Stop process-tree controls activate in Phase 6 after owner approval.
-            </p>
-          </div>
-        </aside>
-      </div>
+          </aside>
+        </div>
+      )}
     </div>
   );
 }

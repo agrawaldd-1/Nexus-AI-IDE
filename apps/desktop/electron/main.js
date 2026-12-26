@@ -27,6 +27,11 @@ async function shutdownGracefully() {
   if (shuttingDown) return;
   shuttingDown = true;
   try {
+    await backend?.services?.desktopTaskService?.cancelAll?.();
+  } catch {
+    // Ignore.
+  }
+  try {
     await fileWatcher?.stop();
   } catch {
     // Ignore.
@@ -74,7 +79,11 @@ function createMainWindow() {
   });
 
   mainWindow.once('ready-to-show', () => {
-    mainWindow?.show();
+    if (process.env.NEXUS_E2E_HIDDEN === '1') {
+      mainWindow?.showInactive();
+    } else {
+      mainWindow?.show();
+    }
   });
 
   mainWindow.on('closed', () => {

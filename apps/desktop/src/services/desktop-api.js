@@ -63,4 +63,19 @@ export const desktopApi = {
 
   gitGetStatus: () => getBridge().gitGetStatus(),
   gitGetFileDiff: (relPath) => getBridge().gitGetFileDiff(relPath),
+
+  // Phase 6: Privileged task proposals, approvals, execution, verification, review & cancellation
+  proposeTask: (payload) => getBridge().apiRequest('POST', '/api/tasks/propose', payload),
+  getTask: (taskId) => getBridge().apiRequest('GET', `/api/tasks/${encodeURIComponent(taskId)}`),
+  getRun: (runId) => getBridge().apiRequest('GET', `/api/runs/${encodeURIComponent(runId)}`),
+  getRunEvidence: (runId) =>
+    getBridge().apiRequest('GET', `/api/runs/${encodeURIComponent(runId)}/evidence`),
+  listApprovals: (query) => getBridge().apiRequest('GET', '/api/approvals', undefined, query),
+  resolveApproval: (approvalId, decision) => getBridge().resolveApproval(approvalId, decision),
+  startAuthorizedTask: (taskId, approvalId, supervisorId) =>
+    getBridge().startAuthorizedTask(taskId, approvalId, supervisorId),
+  verifyRun: (runId, approvalId) => getBridge().verifyRun(runId, approvalId),
+  reviewRun: (runId) => getBridge().reviewRun(runId),
+  cancelTaskRun: (runId) => getBridge().cancelRun(runId),
+  checkpointRun: (runId, approvalId) => getBridge().checkpointRun(runId, approvalId),
 };

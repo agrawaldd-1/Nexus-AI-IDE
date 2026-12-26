@@ -11,6 +11,7 @@ import { ApprovalsPage } from './pages/ApprovalsPage.jsx';
 import { PreviewPage } from './pages/PreviewPage.jsx';
 import { DiscussionPage } from './features/chat/DiscussionPage.jsx';
 import { useChatStore } from './stores/chat-store.js';
+import { useOrchestrationStore } from './stores/orchestration-store.js';
 import { useWorkspaceStore } from './stores/workspace-store.js';
 
 export function App() {
@@ -31,6 +32,7 @@ export function App() {
       if (evt?.type === 'PROVIDER_STATUS_CHANGED') {
         useAppStore.getState().refreshProviders(false);
       }
+      useOrchestrationStore.getState().handleSseEvent(evt);
     });
     return () => unsubscribe();
   }, [bootstrap, pushEvent, loadWorkspaceState, handleWatcherChanges]);

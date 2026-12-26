@@ -44,6 +44,11 @@ npm.cmd run desktop:start
 4. **Discussion (Read-Only):**
    - Start or search project discussions, pick a discovered ChatGPT model, select explicit workspace files or read-only Git diff in the right **Workspace Context** panel, and stream responses in real time.
    - Discussion mode is **strictly read-only** — it never edits files, runs terminal commands, or launches Antigravity.
+   - To start a coding task, click **Create implementation task** in Discussion to generate a validated `TaskSpec` proposal, then review and approve it in **Agent Control** or **Approvals**.
+5. **Agent Control (Live Execution, Verification & Review):**
+   - Approve pending **Developer Task Dispatch** requests to launch Antigravity inside the active workspace.
+   - Approve **Isolated Verification** (`node --permission --test --test-isolation=none`) after file changes are collected.
+   - Run **Supervisor Review (ChatGPT)** against actual local diffs and test results, approve bounded corrections if requested, or click **Stop Run** to cancel active execution safely.
 
 ---
 

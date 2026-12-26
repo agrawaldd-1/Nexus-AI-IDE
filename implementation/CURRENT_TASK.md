@@ -1,33 +1,24 @@
-# Current Task — Phases 3, 4 & 5 Completed; Proposed Phase 6
+# Current Task — Phase 6 Completed; Proposed Phase 7
 
-**Phases 3–5 Status:** `COMPLETED & LIVE-VERIFIED` (2026-12-26) on branch `feature/phase-3-5-desktop-workspace-ai-chat`  
-**Phase 6 Status:** `AWAITING_OWNER_APPROVAL`  
+**Phase 6 Status:** `COMPLETED & LIVE-VERIFIED` (2026-12-26) on branch `feature/phase-6-live-desktop-agent-execution`  
+**Phase 7 Status:** `AWAITING_OWNER_APPROVAL`  
 **Remote Status:** Local commits only — no merge to `main`, no `git push`.
 
 ---
 
-## Phases 3–5 Completion Summary
+## Phase 6 Completion Summary
 
-- **Phase 2 Security Hardening (`e979ff6`):** NUL-delimited Git status parsing, fail-closed `collectWorkspaceEvidence`, pre-staged user file isolation in `createSafeLocalCheckpoint()`, expanded secret redaction preserving `error.code`.
-- **Phase 3 (`c7183df`):** Hardened Electron shell (`contextIsolation: true`, `sandbox: true`, `nodeIntegration: false`, strict CSP, `assertTrustedIpcSender`), authenticated loopback-only `127.0.0.1` Express backend (`x-nexus-auth`, Host/Origin guards, Zod schemas, `SseEventHub`), and dark React + Tailwind desktop shell with honestly labeled `MOCK` Agent Control timeline.
-- **Phase 4 (`8b9cc7e`):** `WorkspaceService` with native folder dialog, canonical path/symlink/secret guards, lazy File Explorer, safe CRUD + `mtimeMs` external conflict detection + `shell.trashItem`, Chokidar debounced file watcher, bounded file/content search, read-only Git status + Monaco DiffEditor, multi-tab Monaco editor with local Vite workers, and versioned `%LOCALAPPDATA%\NexusAIIDE\app-state\state.json` persistence.
-- **Phase 5 (`4752a8a`, `21b63b8`):** `ProviderManager`, `ConversationStore` (with interrupted-stream recovery), `buildDiscussionContext` (enforcing workspace bounds & `.env`/binary/size limits), `ChatService` (streaming via SSE, 409 duplicate guard, cancellation), `ProvidersPage`, `DiscussionPage` (with `SafeMarkdown`, model selection, Workspace Context panel, image attachments), and live-verified ChatGPT SIWC streaming + Antigravity CLI status + Electron relaunch recovery (`PHASE5_LIVE_E2E_OK`).
+- **Electron & Runtime Hardening:** Upgraded Electron `36.9.5` -> `45.8.2` (`desktop-phase3.mjs`, `desktop-phase4.mjs`, `desktop-phase6.mjs` verified). Added `discoverTrustedNodeRuntime()` (`node-runtime.js`), `node --permission --allow-fs-read=<root> --allow-fs-write=<root> --test --test-isolation=none` verification isolation with stripped `env`, and Windows `taskkill /PID /T /F` process-tree cancellation tracking (`command-registry.js`).
+- **Privileged Approval & Task Control Plane:** Implemented `ApprovalService` (single-use, expiring, revision/workspace/task-bound, IPC-only resolution) and `DesktopTaskService` (`proposeTask`, `startAuthorizedTask`, `executeVerification`, `runSupervisorReview`, `createTaskCheckpoint`, `cancelRun`, startup crash recovery).
+- **Desktop UI & Live E2E (`PHASE6_LIVE_E2E_OK`):** Added `Create implementation task` in `DiscussionPage`, live `AgentControlPage` + `ApprovalsPage`, and completed a live end-to-end cycle with real Antigravity + ChatGPT SIWC (`CHANGES_REQUIRED` -> bounded correction -> `TASK_VERIFIED` + `CANCELED` test) with 9 screenshots.
 
 ---
 
-## Proposed Phase 6 Plan — Desktop Developer Task Dispatch & Orchestration Integration
+## Proposed Phase 7 Plan — Plan Graph, SQLite Migrations & Shared Memory
 
-**Goal:** Safely connect the existing Phase 2 `AutonomousOrchestrator` and `AntigravityAdapter` to the desktop UI with explicit approval gates, live task-event streaming, and strict workspace isolation.
+**Goal:** Replace JSON state snapshots with versioned SQLite persistence and durable plan/task-graph management.
 
 ### Proposed Scope
-1. **Desktop Task & Approval Bridge:**
-   - Wire the `Agent Control`, `Project Plan`, and `Approvals` pages to real `AutonomousOrchestrator` runs (replacing the Phase 3 `MOCK` timeline while keeping a clear Mock/Demo toggle if desired).
-   - Implement explicit user approval gates before dispatching any write task, running verification commands, or applying checkpoints.
-2. **Provider Tool Bridge & Streaming:**
-   - Stream real `TaskSpec`, `AgentMessage`, `VerificationResult`, `ReviewResult`, and Antigravity JSONL/ACP events over the authenticated `SseEventHub` to the desktop UI.
-   - Surface live changed files, read-only diffs, and test exit codes in real time.
-3. **Safe Cancellation & Workspace Isolation:**
-   - Expose process-tree cancellation (`cancelRun` / `killProcessTree`) from the desktop `Agent Control` bar.
-   - Enforce single active writer per workspace, non-`%TEMP%` workspace rules, `.env`/credential denial in Antigravity ephemeral settings, and strict pre-staged index protection on checkpoints.
-4. **Verification & Exit Gate:**
-   - Bounded live Phase 6 smoke test dispatching a real Supervisor-generated task to Antigravity from the desktop UI, reviewing real diffs, completing an automated correction cycle, and verifying safe cancellation.
+1. **SQLite Persistence & Migrations:** Select an Electron-45-compatible SQLite driver, implement schema migrations (`projects`, `workspace_grants`, `plans`, `phases`, `tasks`, `dependencies`, `runs`, `run_events`, `approvals`, `review_findings`, `verification_results`, `checkpoints`), and migrate `AppStateStore`, `ConversationStore`, and `DesktopTaskService` cleanly.
+2. **Plan Graph & `.nexus/` Memory:** Enable persisted plan editing (owner-approved), dependency validation, scope-change approval gates, and atomic non-secret `.nexus/` exports (`REQUIREMENTS.md`, `ARCHITECTURE.md`, `PROJECT_PLAN.md`, `PROJECT_STATUS.json`).
+3. **Tests & Exit Gate:** Verify migration integrity, malformed task rejection, dependency enforcement, and zero regressions across Phases 1–6 tests.

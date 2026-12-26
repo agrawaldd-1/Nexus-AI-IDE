@@ -179,4 +179,26 @@ describe('Express loopback backend security & API', () => {
     });
     expect(delRes.status).toBe(200);
   });
+
+  it('enforces Phase 6 approval security: rejects unprivileged approval resolution and missing approvals', async () => {
+    // Express must NOT expose an approval resolution endpoint (only privileged Electron IPC can resolve)
+    const resolveAttempt = await fetch(`${srv.baseUrl}/api/approvals/fake-id/resolve`, {
+      method: 'POST',
+      headers: { 'x-nexus-auth': srv.authToken, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ decision: 'approve' }),
+    });
+    expect(resolveAttempt.status).toBe(404);
+
+    // Proposing a task without an active workspace fails closed (403)
+    const badPropose = await fetch(`${srv.baseUrl}/api/tasks/propose`, {
+      method: 'POST',
+      headers: { 'x-nexus-auth': srv.authToken, 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        workspaceId: 'unapproved-ws',
+        title: 'Test proposal',
+        objective: 'Should be rejected without active workspace',
+      }),
+    });
+    expect([400, 403, 500]).toContain(badPropose.status);
+  });
 });

@@ -17,7 +17,7 @@ function isPathInsideAnyScope(relPath, scopes) {
   for (const raw of scopes) {
     const clean = normalizeRel(raw).replace(/\/+$/, '').toLowerCase();
     if (!clean) continue;
-    if (norm === clean || norm.startsWith(`${clean}/`)) {
+    if (clean === '.' || norm === clean || norm.startsWith(`${clean}/`)) {
       return true;
     }
   }

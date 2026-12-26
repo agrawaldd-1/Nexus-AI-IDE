@@ -118,3 +118,25 @@ All Phase 0 decisions recorded on **2026-12-26**.
 - **Decision:** Persist versioned JSON stores (`%LOCALAPPDATA%\NexusAIIDE\app-state\state.json` and `%LOCALAPPDATA%\NexusAIIDE\conversations\conversations.json`) via atomic temp-file renames, corruption backup recovery, and startup reconciliation of interrupted `streaming` messages. Keep provider DPAPI credentials isolated in `%LOCALAPPDATA%\NexusAIIDE\poc-auth\`.
 - **Consequences:** Crash-safe local persistence today with clean service boundaries (`AppStateStore`, `ConversationStore`) ready for SQLite in Phase 7.
 
+
+## ADR-016: Electron 45.8.2 & Node.js `--permission` Verification Isolation
+- **Date:** 2026-12-26 | **Status:** Accepted
+- **Context:** Electron 36 reached end-of-support, `process.execPath` inside Electron points to `electron.exe`, and allowlisted `node --test` needed filesystem/process isolation.
+- **Decision:** Upgrade to Electron `45.8.2`, probe standalone `node.exe` via `discoverTrustedNodeRuntime()`, and run verification under `node --permission --allow-fs-read=<safeRoot> --allow-fs-write=<safeRoot> --test --test-isolation=none` with stripped `env` and Windows process-tree tracking.
+- **Consequences:** Supported Electron runtime, zero accidental Electron-as-Node test execution, and enforceable FS/child-process boundaries on Node 26.
+
+
+## ADR-017: Privileged IPC-Only Approval Resolution & Single-Use Binding
+- **Date:** 2026-12-26 | **Status:** Accepted
+- **Context:** Renderer-supplied booleans or HTTP endpoints cannot safely authorize developer execution or verification commands.
+- **Decision:** `ApprovalService` enforces single-use, time-bounded approvals bound to `taskId`, `planRevision`, `workspaceId`, and `action`, resolvable solely via `nexus:approval-resolve` (`privilegedCaller: true` injected in Electron main).
+- **Consequences:** Generic `nexus:api-request` and loopback Express cannot bypass or replay approvals.
+
+
+## ADR-018: Mobile Companion (Phases 15–20) & AI Asset Studio Boundaries
+- **Date:** 2026-12-26 | **Status:** Accepted
+- **Context:** Roadmap updated to include a future React Native/Expo mobile companion while preserving local-first security and AI Asset Studio extensibility.
+- **Decision:** Document Phases 15–20 in `Nexus-AI-IDE-Master-Execution-Plan.md` with strict prohibitions on exposing loopback Express publicly or sending raw provider tokens to mobile clients.
+- **Consequences:** Clear security boundaries before mobile implementation begins.
+
+

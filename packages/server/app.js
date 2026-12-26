@@ -1,8 +1,11 @@
 import express from 'express';
 import {
   CreateConversationSchema,
+  ProposeTaskSchema,
   SendMessageSchema,
+  StartTaskSchema,
   UpdateConversationSchema,
+  VerifyRunSchema,
 } from './schemas/api-schemas.js';
 import {
   createAuthMiddleware,
@@ -225,6 +228,115 @@ export function createApp(opts) {
 
   app.post('/api/runs/mock', (_req, res) => {
     res.status(201).json(services.triggerMockRun());
+  });
+
+  // Phase 6: Task proposals, authorized execution, verification, review, evidence, cancellation & approvals
+  app.post('/api/tasks/propose', (req, res, next) => {
+    try {
+      const body = ProposeTaskSchema.parse(req.body ?? {});
+      const out = services.desktopTaskService.proposeTask(body);
+      res.status(201).json(out);
+    } catch (err) {
+      if (err?.name === 'ZodError') {
+        err.status = 400;
+        err.code = 'invalid_task_proposal';
+      } else if (err?.code === 'workspace_mismatch' || err?.code === 'invalid_allowed_path' || err?.code === 'workspace_escape') {
+        err.status = 403;
+      }
+      next(err);
+    }
+  });
+
+  app.get('/api/tasks/:taskId', (req, res) => {
+    const task = services.desktopTaskService.getTask(req.params.taskId);
+    if (!task) {
+      res.status(404).json({ error: { code: 'not_found', message: 'Task not found.' } });
+      return;
+    }
+    res.json({ task });
+  });
+
+  app.post('/api/tasks/:taskId/start', async (req, res, next) => {
+    try {
+      const body = StartTaskSchema.parse(req.body ?? {});
+      const run = await services.desktopTaskService.startAuthorizedTask({
+        taskId: req.params.taskId,
+        ...body,
+      });
+      res.status(202).json({ run });
+    } catch (err) {
+      if (err?.name === 'ZodError') {
+        err.status = 400;
+        err.code = 'invalid_start_payload';
+      } else if (err?.name === 'PermissionDeniedError' || err?.code?.startsWith('approval_') || err?.code === 'missing_approval' || err?.code === 'workspace_mismatch') {
+        err.status = err.status || 403;
+      }
+      next(err);
+    }
+  });
+
+  app.get('/api/runs/:runId', (req, res) => {
+    const run = services.desktopTaskService.getRun(req.params.runId);
+    if (!run) {
+      res.status(404).json({ error: { code: 'not_found', message: 'Run not found.' } });
+      return;
+    }
+    res.json({ run });
+  });
+
+  app.post('/api/runs/:runId/verify', async (req, res, next) => {
+    try {
+      const body = VerifyRunSchema.parse(req.body ?? {});
+      const run = await services.desktopTaskService.executeVerification({
+        runId: req.params.runId,
+        approvalId: body.approvalId,
+      });
+      res.json({ run });
+    } catch (err) {
+      if (err?.name === 'ZodError') {
+        err.status = 400;
+      } else if (err?.name === 'PermissionDeniedError' || err?.code?.startsWith('approval_') || err?.code === 'missing_approval') {
+        err.status = 403;
+      }
+      next(err);
+    }
+  });
+
+  app.post('/api/runs/:runId/review', async (req, res, next) => {
+    try {
+      const out = await services.desktopTaskService.runSupervisorReview({
+        runId: req.params.runId,
+      });
+      res.json(out);
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  app.post('/api/runs/:runId/cancel', async (req, res, next) => {
+    try {
+      const out = await services.desktopTaskService.cancelRun(req.params.runId);
+      res.json(out);
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  app.get('/api/runs/:runId/evidence', (req, res) => {
+    const evidence = services.desktopTaskService.getRunEvidence(req.params.runId);
+    if (!evidence) {
+      res.status(404).json({ error: { code: 'not_found', message: 'Run evidence not found.' } });
+      return;
+    }
+    res.json(evidence);
+  });
+
+  app.get('/api/approvals', (req, res) => {
+    const workspaceId = typeof req.query?.workspaceId === 'string' ? req.query.workspaceId : undefined;
+    const status = typeof req.query?.status === 'string' ? req.query.status : undefined;
+    res.json({
+      approvals: services.approvalService.listApprovals({ workspaceId, status }),
+    });
   });
 
   app.get('/api/settings', (_req, res) => {

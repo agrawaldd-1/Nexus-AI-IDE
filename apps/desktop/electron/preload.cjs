@@ -48,4 +48,16 @@ contextBridge.exposeInMainWorld('nexus', {
 
   gitGetStatus: () => ipcRenderer.invoke('nexus:git-status'),
   gitGetFileDiff: (relPath) => ipcRenderer.invoke('nexus:git-diff', { relPath }),
+
+  // Phase 6: Privileged task execution, approval resolution, verification & cancellation
+  resolveApproval: (approvalId, decision) =>
+    ipcRenderer.invoke('nexus:approval-resolve', { approvalId, decision }),
+  startAuthorizedTask: (taskId, approvalId, supervisorId) =>
+    ipcRenderer.invoke('nexus:task-start', { taskId, approvalId, supervisorId }),
+  verifyRun: (runId, approvalId) =>
+    ipcRenderer.invoke('nexus:run-verify', { runId, approvalId }),
+  reviewRun: (runId) => ipcRenderer.invoke('nexus:run-review', { runId }),
+  cancelRun: (runId) => ipcRenderer.invoke('nexus:run-cancel', { runId }),
+  checkpointRun: (runId, approvalId) =>
+    ipcRenderer.invoke('nexus:run-checkpoint', { runId, approvalId }),
 });
