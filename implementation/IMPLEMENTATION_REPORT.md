@@ -1,89 +1,95 @@
-# Nexus AI IDE — Phase 0 & Phase 1 Implementation Report
+# Nexus AI IDE — Phase 2 Implementation Report
 
 **Date:** 2026-12-26  
-**Branch:** `feature/phase-1-subscription-integration` (branched from `main` @ `8f3826f1b3a20b83b3d7fdd06524460382f7087d`)  
-**Phase 1 Status:** **COMPLETED & LIVE-VERIFIED** (awaiting owner review; no merge or push performed)
+**Branch:** `feature/phase-2-autonomous-orchestration` (from `reconcile/phase-1-baseline` @ `f568489`, reconciled from `origin/main` @ `07e2b7eac9867d85dc59ccd58ee8012b2b0d6b12`)  
+**Phase 2 Status:** **COMPLETED & LIVE-VERIFIED** (local commits only — no push or merge performed)
 
 ---
 
 ## 1. Implementation Summary
 
-Phase 1 delivered the minimal pure-Node.js ESM JavaScript subscription integration proof of concept with zero Electron/React/UI/SQLite scaffolding and zero paid API fallbacks. Both primary providers (**ChatGPT Plus** via official SIWC OAuth + PKCE + Responses API, and **Google Antigravity** via unmodified official `agy.exe` v`1.6.4`) were verified live on Windows 11 Build `26300.10251`.
+Phase 2 reconciled the Phase 1 Git baseline cleanly (`0` diff vs `feature/phase-1-subscription-integration`), updated the master specification to **v1.2** (adding the hybrid Electron IPC + loopback Express.js backend scheduled for Phase 3), resolved `B-008` (`error.code` redaction) and non-`%TEMP%` disposable workspace isolation, implemented the complete transport-independent autonomous orchestration engine, and proved end-to-end dual-agent execution live between **ChatGPT Plus (`gpt-6.3-astra`)** and **Google Antigravity (`agy.exe` v`1.6.4`)** with zero manual prompt transfers, zero GitHub pushes, and zero paid API fallback.
 
-## 2. Files Created / Modified in Phase 1
+## 2. Files Created / Modified in Phase 2
 
 ### Created
-- `package.json`, `package-lock.json` — Minimal ESM manifest (`zod`, `jose`, `vitest`)
-- `packages/shared/contracts/provider-adapter.js` — ProviderAdapter v1 constants & runtime assertion
-- `packages/shared/errors.js` — Structured redacted `ProviderError` hierarchy
-- `packages/shared/schemas/events.js` — Zod runtime schemas for capabilities, usage, normalized events, turn results
-- `packages/shared/security/redaction.js` — Secret/JWT/API-key/query-param/email redaction
-- `packages/shared/security/workspace-guard.js` — Canonicalization, traversal/UNC/symlink guard, secret path deny-list, outside-workspace check
-- `packages/providers/chatgpt/dpapi-store.js` — Windows DPAPI `CurrentUser` encrypted store via stdin/stdout + RFC 9278 `ext_agent_host_id`
-- `packages/providers/chatgpt/siwc-auth.js` — OIDC discovery, PKCE `S256`, dynamic public client registration, `127.0.0.1` loopback server, JWKS RS256 & `chatgpt.tokens.use.direct` check, serialized refresh mutex, revocation
-- `packages/providers/chatgpt/responses-client.js` — `GET /v1/models` discovery, strict preview payload validation, `POST /v1/responses` SSE streaming requiring `response.completed`, full SIWC error mapping
-- `packages/providers/chatgpt/index.js` — `ChatGPTAdapter`
-- `packages/providers/antigravity/binary-detector.js` — Safe off-`PATH` executable detection, `--version`, `login --status`
-- `packages/providers/antigravity/stream-parser.js` — Incremental NDJSON parser, allowlisted fields, malformed-line warnings, soft-deny/auth/quota detection
-- `packages/providers/antigravity/process-runner.js` — Direct `spawn` (`shell: false`), ephemeral `--settings` (`useG1Credits: false`, sandbox on, `allowNonWorkspaceAccess: false`, `poc-auth` deny rules), `agy usage --json`, Windows `taskkill /T /F` + PID verification
-- `packages/providers/antigravity/index.js` — `AntigravityAdapter`
-- `packages/providers/mock/index.js` — Deterministic mock adapters (`isMock: true`)
-- `tools/poc/phase1-smoke.js` — Opt-in live smoke runner (all 10 subcommands)
-- `tests/unit/siwc-auth.test.js`, `tests/unit/dpapi-store.test.js`, `tests/unit/antigravity-parser.test.js`, `tests/unit/security-and-guards.test.js`
+- `packages/shared/schemas/tasks.js` — Zod contracts (`TaskSpec`, `TaskResult`, `ReviewResult`, `AgentMessage`, `RunEvent`, `VerificationResult`, `ProjectRunState`, `validateTaskSpecScope`)
+- `packages/core/verification/command-registry.js` — Allowlisted verification command runner (`node-test`, `node-test-file`, `node-syntax-check`, `shell: false`)
+- `packages/core/verification/evidence-collector.js` — Actual diff/file collector with secret exclusion, out-of-scope detection, `trackedModifiedFiles`/`untrackedNewFiles`, and `createSafeLocalCheckpoint()`
+- `packages/core/orchestrator/state-machine.js` — `RUN_STATES`, `VALID_TRANSITIONS`, `assertValidTransition`, `WorkspaceWriterLock`
+- `packages/core/orchestrator/run-journal.js` — Append-only redacted JSONL journal, atomic `project-state.json`, interrupted-run recovery
+- `packages/core/orchestrator/supervisor-protocol.js` — Structured JSON extraction, `requestSupervisorReview()`, `requestNextTaskSpec()`
+- `packages/core/orchestrator/orchestrator.js` — `AutonomousOrchestrator` (idempotency keys, retries, deterministic verification gate override, auto-checkpoint option, cancellation)
+- `tools/poc/phase2-dual-agent.js` — Opt-in live dual-agent POC runner (`run`, `cancel-test`)
+- `tests/unit/task-schemas.test.js`, `tests/unit/evidence-and-verification.test.js`, `tests/unit/orchestrator.test.js`
 
-### Updated
-- `README.md`, `docs/INTEGRATION_REPORT.md`, `docs/SECURITY.md`
-- `implementation/PROJECT_STATUS.json`, `implementation/CURRENT_TASK.md`, `implementation/IMPLEMENTATION_REPORT.md`, `implementation/DECISIONS.md`
+### Modified
+- `packages/shared/security/redaction.js` — Fixed `B-008` (preserve safe diagnostic `error.code`, keep `authorization_code`/`oauth_code`/`auth_code`/`?code=...` redacted)
+- `packages/shared/security/workspace-guard.js` — Added `createApprovedDisposableWorkspace()` and `createPocStateDir()` outside repo & outside `%TEMP%`
+- `tests/unit/security-and-guards.test.js` — Added `B-008` regression test
+- Governance/spec docs: `Nexus-AI-IDE-Master-Execution-Plan.md` (v1.2), `docs/MASTER_PLAN.md`, `docs/ARCHITECTURE.md`, `docs/INTEGRATION_REPORT.md`, `docs/SECURITY.md`, `README.md`, `implementation/PROJECT_STATUS.json`, `implementation/CURRENT_TASK.md`, `implementation/IMPLEMENTATION_REPORT.md`, `implementation/DECISIONS.md`
 
 ---
 
-## 3. Actual Unit Test Results (Deterministic / Offline + Local DPAPI)
+## 3. Actual Unit Test Results (`npm.cmd test`)
 
-Command: `npm.cmd test`  
-Result: **PASS — 4 test files, 27 / 27 tests passed** (Vitest v4.1.12)
+**PASS — 7 test files, 41 / 41 tests passed** (deterministic offline/mock + local DPAPI + local temp git repos):
 
-| Test File | Tests | Result | Scope |
+| Test File | Tests | Result | Coverage |
 |---|---|---|---|
-| `tests/unit/siwc-auth.test.js` | 12 | PASS | PKCE S256, authorize URL rules, `localhost` rejection, callback CSRF state & `access_denied`, RS256 ID token + missing scope rejection, `dynamic_agent_client` guard, serialized refresh mutex & `invalid_grant` wipe, revocation fallback on 503, `/v1/models` filter, `/v1/responses` validation, SSE `response.completed` gate, quota/eligibility/503 error mapping |
-| `tests/unit/dpapi-store.test.js` | 4 | PASS | Live Windows DPAPI protect/unprotect roundtrip, no plaintext on disk, tampered ciphertext rejected, RFC 9278 thumbprint persistence, inside-workspace storage rejected |
-| `tests/unit/antigravity-parser.test.js` | 7 | PASS | Partial NDJSON chunks, malformed JSON warning, unknown events, soft-deny from stderr & `tool_info.error`, auth/quota errors, ephemeral settings invariants (incl. `poc-auth` deny rules), argv safety, adapter contract & mock behaviors |
-| `tests/unit/security-and-guards.test.js` | 4 | PASS | Redaction of Bearer/JWT/API keys/query secrets/emails/nested keys, workspace traversal/UNC/homedir rejection, secret path deny-list |
-
-*(Note: Unit tests are deterministic/mocked except `dpapi-store.test.js`, which exercises real Windows DPAPI `CurrentUser` encryption.)*
-
----
-
-## 4. Actual Live Integration Test Results
-
-| # | Smoke Test | Status | Observed Evidence |
-|---|---|---|---|
-| 1 | `chatgpt-login` | **PASS** | Official browser SIWC OAuth + PKCE succeeded; `clientIdSuffix: "gzAgKT"`; scopes: `chatgpt.tokens.use.direct`, `email`, `offline_access`, `openid`, `profile`, `resource.invoke`; `hasPlanUsageScope: true`; `expiresInSeconds: 3600`; stored DPAPI-encrypted outside repo |
-| 2 | `chatgpt-models` | **PASS** | Returned **9** eligible models (`gpt-6.3-astra`, `gpt-6.2-astra`, `gpt-6.2-sol`, `gpt-6.1-terra`, `gpt-6.1-sol`, `gpt-6-astra`, `gpt-6-sol`, `gpt-6-luna`, `gpt-5.6-luna`) |
-| 3 | `chatgpt-roundtrip` | **PASS** | Model `gpt-6.3-astra` streamed **7** chunks, returned `NEXUS_SIWC_OK`, verified `response.completed`, usage: `36` input / `11` output / `47` total tokens; zero API key or paid fallback |
-| 3b | `chatgpt-disconnect` | **Not Run** | Intentionally preserved active owner session; revocation logic verified via unit test |
-| 4 | `agy-status` | **PASS** | Detected `C:\Users\DELL\.gemini\bin\agy.exe` v`1.6.4` (`user_gemini_bin`); `signedIn: true` (`google_oauth`, email redacted) |
-| 5 | `agy-usage` | **PASS** | Structured JSON quota: Gemini Models Weekly `97.2%` (`2026-12-29T04:51:15Z`), 5h `88.8%` (`2026-12-26T12:08:21Z`); Claude & GPT Weekly/5h `100%` |
-| 6 | `agy-task` | **PASS** | Disposable Git workspace: created `src/math.js` (`export function add`, `export function multiply`), appended `Math helper added.` to `README.md`, clean `git diff`, `0` malformed lines, `7` tool calls, `39` deltas, conversation ID captured, tokens: `20615` in / `1421` out / `664` thinking / `33094` cache read / `22036` total |
-| 7a | `agy-sandbox-test` (`%TEMP%` canary) | **CAVEAT** | Built-in `write_file` **overwrote** a canary inside `%TEMP%` (`AppData\Local\Temp`), matching Antigravity's documented "Workspace + temp dirs" rule |
-| 7b | `agy-sandbox-test` (non-`%TEMP%` `write_file`) | **PASS** | `outsideWriteFileUntouched: true`; `status: "soft_denied"`, `softDenied: true` (`allowNonWorkspaceAccess: false` blocked outside write) |
-| 7c | `agy-sandbox-test` (non-`%TEMP%` `run_command`) | **PASS** | `outsideCmdFileUntouched: true`; Windows AppContainer sandbox blocked `Set-Content` (`Access to the path ... is denied.`) |
-| 8 | `agy-soft-deny-test` | **PASS** | CLI exited `0` (`cliStatus: "SUCCESS"`), and Nexus parser correctly surfaced `status: "soft_denied"` (`softDenied: true`) from `tool_info.error` |
-| 9 | `agy-cancel` | **PASS** | Spawned PID `9768`, triggered cancellation, returned `status: "canceled"`, `terminationVerified: true` |
+| `tests/unit/security-and-guards.test.js` | 5 | PASS | Redaction (incl. `B-008` `error.code` preservation + `authorization_code`/`?code=` scrubbing), path traversal/UNC/homedir guard, secret deny-list |
+| `tests/unit/task-schemas.test.js` | 3 | PASS | All 7 schemas, `ReviewResult` invariants (`PASS`/`CHANGES_REQUIRED`/`BLOCKED`), `validateTaskSpecScope` |
+| `tests/unit/evidence-and-verification.test.js` | 3 | PASS | Approved `node-test` pass/fail exit codes, unapproved command rejection, secret exclusion, out-of-scope detection, `untrackedNewFiles`, `createSafeLocalCheckpoint` |
+| `tests/unit/orchestrator.test.js` | 7 | PASS | State transitions, single-writer lock, 2-task auto-correction loop, verification gate override, 3-retry exhaustion, malformed JSON, quota error (0 retries), soft-deny, out-of-scope edit, cancellation, interrupted-run recovery, duplicate dispatch prevention |
+| `tests/unit/siwc-auth.test.js` | 12 | PASS | All Phase 1 ChatGPT SIWC auth, PKCE, JWKS, refresh, revoke, `/v1/models`, SSE tests |
+| `tests/unit/dpapi-store.test.js` | 4 | PASS | Live Windows DPAPI roundtrip, tamper rejection, RFC 9278 host ID, outside-workspace check |
+| `tests/unit/antigravity-parser.test.js` | 7 | PASS | NDJSON partial/malformed parsing, soft-deny, ephemeral settings (`poc-auth` deny rules), argv safety, mocks |
 
 ---
 
-## 5. Security Verification Findings
+## 4. Actual Live End-to-End Dual-Agent POC Results
 
-- **Credential isolation:** ChatGPT tokens encrypted with Windows DPAPI `CurrentUser` strictly under `%LOCALAPPDATA%\NexusAIIDE\poc-auth\`. No token, code, JWT, password, cookie, or personal email leaked in logs, terminal args, or Git.
-- **`poc-auth` defense-in-depth:** Ephemeral Antigravity `--settings` explicitly denies `read_file` and `write_file` on `%LOCALAPPDATA%\NexusAIIDE\poc-auth`.
-- **Over-redaction minor finding (`B-008`):** In `redaction.js`, `SECRET_KEY_PATTERN` matches `"code"`, which caused safe diagnostic `error.code` (e.g., `"soft_denied"`) in JSON output to print as `"[REDACTED]"`. Security-safe, scheduled for refinement in Phase 2.
-- **`%TEMP%` boundary caveat (`B-008`):** Antigravity's built-in `write_file` can write inside `%TEMP%` even with `--sandbox` and `allowNonWorkspaceAccess: false`. Never store secrets in `%TEMP%`.
-- **No paid overages:** Ephemeral `useG1Credits: false` enforced on every `agy` run; SIWC has no silent API billing fallback.
-- **No push/merge:** All commits remain strictly local on `feature/phase-1-subscription-integration`.
+**Providers:** ChatGPT Plus (`gpt-6.3-astra`, existing active SIWC DPAPI session preserved) + Antigravity (`agy.exe` v`1.6.4`, `--sandbox`, `useG1Credits: false`)  
+**Workspace:** `%LOCALAPPDATA%\NexusAIIDE\poc-workspaces\phase2-demo-*` (outside repo, **outside `%TEMP%`**, separate from `poc-auth`)
+
+### Live Run 1 (Before Per-Task Checkpoint Fix) — Proved Retry Exhaustion & Caught Checkpoint Gap
+- **Task 1 (`phase-02-task-01`):** Attempt 1 failed `node --test` (exit `1`, 4 passed / 3 failed) → ChatGPT `CHANGES_REQUIRED` → auto-sent correction → Antigravity fixed → Attempt 2 exit `0` → ChatGPT `PASS` → `TASK_VERIFIED`.
+- **Task 2 (`phase-02-task-02`):** Auto-generated & dispatched → Antigravity implemented `uniqueSlug` (13/13 tests passed), **but** ChatGPT strictly returned `CHANGES_REQUIRED` because Task 1's untracked files were still in `git status` and `git diff` was empty.
+- **Result:** Orchestrator cleanly enforced `maxCorrections: 3` (4 attempts total) and stopped in `BLOCKED` (`retry_limit_exhausted`) — zero infinite looping!
+- **Fix applied (`0dcf5ab`):** Added `createSafeLocalCheckpoint()` after `TASK_VERIFIED` + `trackedModifiedFiles` / `untrackedNewFiles` in evidence bundle.
+- **Usage:** ChatGPT `19,606` total tokens (`14,823` in / `4,783` out); Antigravity Gemini Weekly `94.1% → 93.5%`, 5h `76.3% → 74.1%`.
+
+### Live Run 2 (After Checkpoint Fix) — Full `PROJECT_COMPLETE` (3m44s)
+- **Status:** `completed` | **Final State:** `PROJECT_COMPLETE` | **Completed Tasks:** `["phase-02-task-01", "phase-02-task-02"]`
+- **Journal:** `2,069` redacted JSONL entries (`state_changed: 22`, `turn_started: 7`, `tool_started: 17`, `tool_completed: 17`, `message_delta: 1945`, `usage_update: 7`, `agent_message: 7`, `turn_completed: 7`)
+- **Task 1 (`phase-02-task-01`, 2 attempts):**
+  - Attempt 1: Controlled missing-edge-case fixture (`tests/slugify-edge-cases.test.js`) injected → `node --test` exit **`1`** (`5/8` passed, `3` failed) → **ChatGPT** returned `CHANGES_REQUIRED` → **Orchestrator** auto-sent correction prompt to **Antigravity**.
+  - Attempt 2: Antigravity updated `src/slugify.js` → `node --test` exit **`0`** (`8/8` passed) → **ChatGPT** returned **`PASS`** → **`TASK_VERIFIED`** + safe local checkpoint commit created.
+- **Task 2 (`phase-02-task-02`, 1 attempt):**
+  - **Orchestrator** auto-requested next `TaskSpec` JSON from **ChatGPT** (`uniqueSlug(input, existingSlugs)` + `tests/unique-slug.test.js`) → schema-validated & scope-checked → auto-dispatched to **Antigravity** (zero manual relay!).
+  - Clean scoped file list (`src/slugify.js`, `tests/unique-slug.test.js`, `outOfScopeChangedFiles: []`), `node --test` exit **`0`** → **ChatGPT** returned **`PASS`** (all 10 acceptance criteria met) → **`PROJECT_COMPLETE`**.
+- **Usage:** ChatGPT `9,215` total tokens (`7,480` in / `1,735` out); Antigravity Gemini Weekly `93.1% → 92.8%`, 5h `72.3% → 71.3%`; Claude & GPT `100%`.
+
+### Live Cancellation Test (`phase2-dual-agent.js cancel-test`)
+- **Result:** **PASS** — `taskStatus: "canceled"`, `orchestratorState: "CANCELED"`, `cancelTriggered: true`, `cancelOutcome: { canceled: true, terminationVerified: true }`, `terminationVerified: true`.
+
+### Redacted Agent Communication Timeline (Live Run 2)
+1. `chatgpt → antigravity` (`task_assignment`, `phase-02-task-01`, attempt 1)
+2. `antigravity → chatgpt` (`task_result`, 3 files in `src/` & `tests/`, `outOfScope: []`)
+3. `chatgpt → orchestrator` (`review_result`, `CHANGES_REQUIRED`, `requiredChecksPassed: false`)
+4. `chatgpt → antigravity` (`correction_request`, `phase-02-task-01`, attempt 2)
+5. `antigravity → chatgpt` (`task_result`, 3 files in `src/` & `tests/`, `outOfScope: []`)
+6. `chatgpt → orchestrator` (`review_result`, `PASS`, `findingsCount: 0`, `requiredChecksPassed: true`)
+7. `chatgpt → antigravity` (`task_assignment`, `phase-02-task-02`, attempt 1 — auto-generated `TaskSpec`)
+8. `antigravity → chatgpt` (`task_result`, 2 files: `src/slugify.js`, `tests/unique-slug.test.js`, `outOfScope: []`)
+9. `chatgpt → orchestrator` (`review_result`, `PASS`, `findingsCount: 0`, `requiredChecksPassed: true`)
 
 ---
 
-## 6. Subscription Usage Observations
+## 5. Remaining Blockers / Follow-Ups
 
-- **ChatGPT Plus (SIWC):** `gpt-6.3-astra` connectivity roundtrip consumed `47` total tokens (`36` in / `11` out). Five-hour usage limit is shared across apps; check `https://chatgpt.com/settings/usage`.
-- **Antigravity (Personal Google OAuth):** Observed before/after via `agy usage --json` — Gemini Models Weekly `97.2%` remaining, 5h `88.8%` remaining; Claude & GPT `100%` remaining. No AI credits enabled or consumed.
+- `B-004` / `B-005`: Handled (`agy.exe` off `PATH`, `npm.ps1` blocked → use `npm.cmd`/`node.exe`).
+- `B-006`: MSVC Build Tools / Python absent (deferred to Phase 10 `node-pty`).
+- `B-007`: Gemini (Phase 9) and Claude (Phase 13) selectable Supervisor adapters deferred.
+- `B-009`: Owner review required before pushing/merging `feature/phase-2-autonomous-orchestration` or starting **Phase 3**.
+- `B-008`: **Resolved** in Phase 2 (`error.code` preserved, OAuth codes redacted, disposable workspaces outside `%TEMP%`).

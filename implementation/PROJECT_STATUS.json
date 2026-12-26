@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "project": "Nexus AI IDE",
-  "masterPlanVersion": "1.1",
+  "masterPlanVersion": "1.2",
   "masterPlanPath": "Nexus-AI-IDE-Master-Execution-Plan.md",
   "updatedAt": "2026-12-26",
   "currentPhase": "phase-2",
@@ -11,7 +11,8 @@
     "supportedSupervisors": ["chatgpt", "gemini", "claude"],
     "activeSupervisorDefault": "chatgpt",
     "fixedDeveloper": "antigravity",
-    "switchPolicy": "safe_task_boundaries_only"
+    "switchPolicy": "safe_task_boundaries_only",
+    "backendArchitecture": "hybrid_electron_ipc_plus_loopback_express_phase_3"
   },
   "git": {
     "initialized": true,
@@ -22,7 +23,7 @@
     "reconciledCommit": "f568489",
     "remote": "origin",
     "baselineMainCommit": "07e2b7eac9867d85dc59ccd58ee8012b2b0d6b12",
-    "currentCommit": "f568489",
+    "currentCommit": "0dcf5ab",
     "pushedPhase1": true,
     "pushedPhase2": false,
     "mergedToMain": false
@@ -30,8 +31,8 @@
   "phases": {
     "phase-0": "completed",
     "phase-1": "completed",
-    "phase-2": "in_progress",
-    "phase-3": "not_started",
+    "phase-2": "completed",
+    "phase-3": "awaiting_approval",
     "phase-4": "not_started",
     "phase-5": "not_started",
     "phase-6": "not_started",
@@ -57,7 +58,7 @@
       "liveInferenceVerified": true,
       "lastVerifiedModel": "gpt-6.3-astra",
       "goNoGo": "go",
-      "notes": "Interactive SIWC OAuth + PKCE succeeded, RS256 ID token verified, chatgpt.tokens.use.direct granted, 9 models discovered via /v1/models, streaming /v1/responses returned NEXUS_SIWC_OK with response.completed verified (36 in / 11 out tokens). Tokens stored DPAPI-encrypted outside repo."
+      "notes": "Active session preserved. Live-verified in Phase 1 (SIWC roundtrip) and Phase 2 (autonomous review, CHANGES_REQUIRED correction prompt, dynamic Task 2 TaskSpec JSON generation, PASS verdicts)."
     },
     "antigravity": {
       "role": "fixed_developer",
@@ -75,10 +76,10 @@
       "localFileGenerationVerified": true,
       "softDenyDetectionVerified": true,
       "sandboxVerified": true,
-      "sandboxCaveat": "Built-in write_file can write inside %TEMP% (documented workspace+temp dirs). Non-%TEMP% outside writes were blocked for both write_file (soft-denied via allowNonWorkspaceAccess:false) and run_command (Windows AppContainer Access Denied).",
+      "sandboxCaveat": "Built-in write_file can write inside %TEMP% (documented workspace+temp dirs). Live Phase 2 demo ran strictly under %LOCALAPPDATA%\\NexusAIIDE\\poc-workspaces (outside %TEMP%).",
       "cancellationVerified": true,
       "goNoGo": "go_with_documented_caveats",
-      "notes": "All 6 live smoke tests verified. Paid overages remain disabled via ephemeral useG1Credits:false. ACP interactive approvals targeted for Phase 6+."
+      "notes": "Live-verified across Phase 1 and Phase 2 autonomous 2-task workflow + correction loop + cancellation (terminationVerified: true)."
     },
     "gemini": {
       "role": "selectable_supervisor",
@@ -88,7 +89,7 @@
       "localAuthStatus": "unavailable_not_validated",
       "liveInferenceVerified": false,
       "goNoGo": "disabled_deferred",
-      "notes": "Selectable Supervisor scheduled for later phase (Phase 9) after ChatGPT+Antigravity core workflow verification. Legacy gemini-cli succeeded by Antigravity CLI (agy). Appears unavailable/requiring configuration until validated."
+      "notes": "Selectable Supervisor scheduled for Phase 9 after core workflow verification. Appears unavailable/requiring configuration until validated."
     },
     "claude": {
       "role": "selectable_supervisor",
@@ -98,7 +99,7 @@
       "localAuthStatus": "unavailable_not_validated",
       "liveInferenceVerified": false,
       "goNoGo": "disabled_deferred",
-      "notes": "Selectable Supervisor scheduled for later phase (Phase 13). Official Anthropic API or permitted unmodified Claude Code only; no credential extraction, undocumented OAuth reuse, limit bypass, or automatic paid API billing. Appears unavailable/requiring configuration until validated."
+      "notes": "Selectable Supervisor scheduled for Phase 13. Official Anthropic API or permitted unmodified Claude Code only; no credential extraction, undocumented OAuth reuse, limit bypass, or automatic paid API billing."
     }
   },
   "environment": {
@@ -121,12 +122,12 @@
   "verification": {
     "unitTests": {
       "command": "npm.cmd test",
-      "files": 4,
-      "passed": 27,
+      "files": 7,
+      "passed": 41,
       "failed": 0,
       "status": "pass"
     },
-    "liveSmokeTests": {
+    "phase1LiveSmokeTests": {
       "chatgptLogin": "pass",
       "chatgptModels": "pass",
       "chatgptRoundtrip": "pass",
@@ -139,6 +140,23 @@
       "agySandboxNonTempRunCommand": "pass_appcontainer_denied",
       "agySoftDenyTest": "pass",
       "agyCancel": "pass_termination_verified"
+    },
+    "phase2LiveDualAgentPoc": {
+      "status": "pass_project_complete",
+      "run1RetryExhaustionCheck": "verified_blocked_after_3_corrections_missing_checkpoint",
+      "run2FullWorkflow": "pass_project_complete",
+      "task1Verified": true,
+      "task1Attempts": 2,
+      "task1CorrectionLoopVerified": true,
+      "task2AutoGeneratedAndDispatched": true,
+      "task2Verified": true,
+      "task2Attempts": 1,
+      "cancelTest": "pass_termination_verified",
+      "outsideWorkspaceChanges": 0,
+      "workspaceIsOutsideTemp": true,
+      "mainRepoClean": true,
+      "chatgptTokensRun2": 9215,
+      "journalEntriesRun2": 2069
     }
   },
   "blockers": [
@@ -164,19 +182,13 @@
       "id": "B-007",
       "severity": "deferred",
       "phase": "phase-9",
-      "summary": "Gemini (Phase 9) and Claude (Phase 13) selectable Supervisor adapters are deferred until after Phase 1-2 core workflow validation and must appear unavailable until officially validated."
-    },
-    {
-      "id": "B-008",
-      "severity": "low_followup",
-      "phase": "phase-2",
-      "summary": "Do not place sensitive files inside %TEMP% (Antigravity write_file permits temp dirs by default). Also refine redaction.js so safe diagnostic error.code fields are not over-redacted as [REDACTED]."
+      "summary": "Gemini (Phase 9) and Claude (Phase 13) selectable Supervisor adapters are deferred until after core workflow validation and must appear unavailable until officially validated."
     },
     {
       "id": "B-009",
       "severity": "gate",
-      "phase": "phase-2",
-      "summary": "Owner review required to approve (a) pushing/merging feature/phase-1-subscription-integration after confirming repo visibility, and (b) starting Phase 2 dual-agent POC."
+      "phase": "phase-3",
+      "summary": "Owner review required to approve (a) pushing/merging feature/phase-2-autonomous-orchestration after confirming repo visibility, and (b) starting Phase 3 (Electron, React, Tailwind, loopback Express.js)."
     }
   ]
 }
