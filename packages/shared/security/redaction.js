@@ -4,7 +4,7 @@
  */
 
 const SECRET_KEY_PATTERN =
-  /^(access_token|refresh_token|id_token|id_token_hint|code_verifier|authorization|cookie|set-cookie|client_secret|api_key|apikey|password|secret|code)$/i;
+  /^(access_token|refresh_token|id_token|id_token_hint|code_verifier|authorization_code|auth_code|oauth_code|verification_code|authorization|cookie|set-cookie|client_secret|api_key|apikey|password|secret)$/i;
 
 const TEXT_PATTERNS = [
   // Authorization bearer headers
