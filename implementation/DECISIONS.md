@@ -19,6 +19,7 @@ All Phase 0 decisions recorded on **2026-12-26**.
 - **Consequences:** Minimal, fast-to-validate Phase 1 adapter with clear upgrade path for desktop UX.
 
 ## ADR-003: Disable and Defer Gemini Secondary Reviewer for MVP (Phases 1–2)
+*(Extended by **ADR-010**: Google Gemini and Claude are now selectable primary Supervisors alongside ChatGPT, scheduled for later phases after Phases 1–2.)*
 - **Status:** Accepted
 - **Context:** Official migration docs confirm legacy `gemini-cli` has been succeeded by Antigravity CLI (`agy`). Personal Google AI Pro/Ultra plans do not include free standalone Gemini Developer API (`GEMINI_API_KEY`) access.
 - **Decision:** Mark Gemini reviewer **disabled/deferred** for Phases 1–2. MVP operates with ChatGPT (Supervisor/Reviewer) + Antigravity (Developer). In Phase 9, evaluate a separate read-only `agy` reviewer session (`--mode plan` + explicit write/command deny rules verified via negative test) or owner-approved API key billing.
@@ -64,3 +65,15 @@ All Phase 0 decisions recorded on **2026-12-26**.
 - **Context:** Live Phase 1 testing confirmed `agy`'s built-in `write_file` overwrote a canary inside `%TEMP%`, whereas both `write_file` and `run_command` were blocked on a non-`%TEMP%` sibling directory under `%LOCALAPPDATA%`.
 - **Decision:** Document `%TEMP%` as an allowed scratch boundary (matching official docs). Never place secrets, credentials, or production repositories inside `%TEMP%`, and run outside-workspace negative security tests against non-`%TEMP%` paths.
 - **Consequences:** Accurate threat model and reliable Phase 2/12 security tests.
+
+
+## ADR-010: Multi-Provider Selectable Supervisor (ChatGPT, Gemini, Claude) with Fixed Antigravity Developer Agent
+- **Date:** 2026-12-26 | **Status:** Accepted
+- **Context:** The owner finalized the agent architecture so **ChatGPT** is no longer permanently assumed to be the sole primary Supervisor. Users must be able to select **ChatGPT**, **Google Gemini**, or **Claude** as the single active primary Supervisor while **Google Antigravity** remains the fixed Developer Agent.
+- **Decision:**
+  1. Support three selectable Supervisors (**ChatGPT**, **Google Gemini**, **Claude**) — exactly **one active** per project at a time — handling discussion, requirements, architecture, planning, task/prompt generation, workspace analysis, review of Antigravity's code and tests, correction prompts, gate approval, and next-task assignment.
+  2. Keep **Google Antigravity** as the **fixed Developer Agent** across all Supervisor choices.
+  3. Permit Supervisor switching only at **safe task boundaries** (never mid-write), preserving requirements, approved architecture, completed phases, current task status, technical decisions, and implementation/review reports via shared project memory, with separate per-provider auth and conversation sessions, never starting duplicate implementation tasks.
+  4. Enforce official-only integrations: ChatGPT (SIWC + eligible plan usage), Gemini (official authorized integration or permitted runtime), Claude (official Anthropic API or permitted unmodified Claude Code), Antigravity (unmodified CLI or ACP). No credential extraction, undocumented OAuth reuse, limit bypass, or automatic paid API billing. Unvalidated providers appear **unavailable / requiring configuration**.
+  5. Keep Phase 1 focused strictly on ChatGPT + Antigravity (already completed & live-verified) and Phase 2 on their autonomous dual-agent communication. Schedule Gemini (Phase 9) and Claude (Phase 13) adapters later. Phase 1's `ProviderAdapter v1` contract already supports all three Supervisors without breaking changes.
+- **Consequences:** Future-proof, vendor-neutral supervision layer; zero churn to Phase 1 code or completed verification gates.

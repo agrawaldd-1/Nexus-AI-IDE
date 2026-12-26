@@ -1,6 +1,6 @@
 # Nexus AI IDE — Architecture
 
-**Version:** 0.1 (Phase 0 Baseline) | **Date:** 2026-12-26  
+**Version:** 0.2 (Selectable Supervisor Architecture) | **Date:** 2026-12-26  
 **Language:** JavaScript (ESM) with JSDoc + Runtime Schema Validation (Zod)
 
 ---
@@ -14,10 +14,13 @@ Electron Renderer (React + Vite + Tailwind + Monaco Editor + xterm.js)
 Electron Main Process / Privileged Core
   ├── WorkspaceService + ContextService + FileWatcher (Chokidar)
   ├── ProviderManager
-  │   ├── ChatGPTAdapter          (SIWC OAuth + PKCE + /v1/responses SSE)
-  │   ├── AntigravityAdapter      (official agy.exe headless / ACP in Phase 6+)
-  │   ├── GeminiReviewerAdapter   (optional / disabled until Phase 9 validation)
-  │   └── MockProviderAdapters    (deterministic unit/CI tests)
+  │   ├── Selectable Supervisor (1 active at a time)
+  │   │   ├── ChatGPTAdapter          (SIWC OAuth + PKCE + /v1/responses SSE — validated Phase 1)
+  │   │   ├── GeminiAdapter           (scheduled later phase; unavailable until validated)
+  │   │   └── ClaudeAdapter           (scheduled later phase; unavailable until validated)
+  │   ├── Fixed Developer Agent
+  │   │   └── AntigravityAdapter      (official agy.exe headless / ACP Phase 6+)
+  │   └── MockProviderAdapters        (deterministic unit/CI tests)
   ├── AgentOrchestrator + TaskStateMachine  (non-LLM control plane)
   ├── ApprovalService + PolicyEngine
   ├── ProcessManager + TerminalService      (node-pty in Phase 10+)
@@ -36,7 +39,16 @@ Approved Local Workspace(s)
 
 ## 2. Unified Provider Adapter Contract (v1)
 
-Every provider adapter (`chatgpt`, `antigravity`, `gemini`, `mock`) implements this JavaScript contract with JSDoc types and Zod runtime validation. Adapters must never import UI modules or read cross-project state.
+Every provider adapter (`chatgpt`, `gemini`, `claude`, `antigravity`, `mock`) implements this JavaScript contract with JSDoc types and Zod runtime validation. Phase 1's `packages/shared/contracts/provider-adapter.js` (`ProviderAdapter v1`) already supports all three selectable Supervisors and the fixed Developer Agent without breaking changes. Adapters must never import UI modules or read cross-project state.
+
+### Selectable Supervisor & Safe-Boundary Switching
+
+- **Single active Supervisor invariant:** Exactly one primary Supervisor (`activeSupervisorProvider` in SQLite, values: `'chatgpt' | 'gemini' | 'claude'`) is active per project at a time. `google antigravity` (`'antigravity'`) remains the fixed Developer Agent.
+- **UI readiness rule:** Any Supervisor provider whose integration is not yet validated reports `unavailable` (or requiring configuration) in the UI rather than simulating availability.
+- **Safe switching boundaries:** Switching Supervisors is permitted only in non-writing states: `DRAFT`, `PLAN_PROPOSED`, `AWAITING_PLAN_APPROVAL`, `READY`, `PAUSED`, `PHASE_GATE`, or `PROJECT_COMPLETE`. Switching is blocked during `PRECHECK`, `IMPLEMENTING`, `EVIDENCE_CAPTURE`, or `VERIFYING` to prevent duplicate implementation tasks or split state.
+- **Context preservation on switch:** The Orchestrator reconstructs a bounded context bundle for the newly selected Supervisor from shared project memory (`REQUIREMENTS.md`, `ARCHITECTURE.md`, `PROJECT_PLAN.md`, `PROJECT_STATUS.json`, `CURRENT_TASK.json`, `DECISIONS.md`, `REVIEW_REPORT.md`, `TEST_REPORT.md`, and current safe `git diff`).
+- **Session & auth isolation:** Each provider maintains separate encrypted credentials and separate project-scoped conversation session IDs. No conversation state or token is shared across providers.
+- **Phase schedule:** Phase 1–2 validate ChatGPT (first selectable Supervisor) + Antigravity (fixed Developer). `packages/providers/gemini/` and `packages/providers/claude/` are deferred to later phases (Phases 9 and 13) without modifying the Phase 1 adapter contract.
 
 ### Methods
 - `capabilities()` — returns `{ roles, streaming, structuredOutputs, readOnlyMode, cancellation, quotaMetadata, approvalSupport }`.
