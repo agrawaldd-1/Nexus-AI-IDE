@@ -99,6 +99,7 @@ async function bootstrap() {
     backend = await startServer({
       allowedOrigins: isDev ? [devOrigin] : [],
       stateStore,
+      workspaceService,
     });
   } catch (err) {
     const res = await dialog.showMessageBox({

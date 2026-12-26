@@ -63,6 +63,12 @@ export const useAppStore = create((set, get) => ({
     }));
   },
 
+  async refreshProviders(includeUsage = false) {
+    const providerData = await desktopApi.getProvidersStatus(includeUsage);
+    set({ providers: providerData.providers ?? [] });
+    return providerData.providers ?? [];
+  },
+
   async updateSettings(patch) {
     const res = await desktopApi.updateSettings(patch);
     set({ settings: res.settings });

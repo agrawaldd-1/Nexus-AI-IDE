@@ -22,7 +22,7 @@ import { useWorkspaceStore } from '../stores/workspace-store.js';
 const NAV_ITEMS = [
   { id: 'home', label: 'Home', icon: Home, available: true },
   { id: 'workspace', label: 'Workspace', icon: FolderGit2, available: true },
-  { id: 'discussion', label: 'Discussion', icon: MessageSquare, available: false, phaseLabel: 'Phase 5' },
+  { id: 'discussion', label: 'Discussion', icon: MessageSquare, available: true },
   { id: 'agent-control', label: 'Agent Control', icon: Workflow, available: true },
   { id: 'project-plan', label: 'Project Plan', icon: LayoutList, available: true },
   { id: 'automation', label: 'Automation', icon: PlayCircle, available: false, phaseLabel: 'Phase 8' },
