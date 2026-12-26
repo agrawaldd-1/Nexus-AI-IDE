@@ -17,7 +17,10 @@ import {
 import { redactObject } from '../../shared/security/redaction.js';
 import { canonicalizeWorkspaceRoot } from '../../shared/security/workspace-guard.js';
 import { runApprovedVerification } from '../verification/command-registry.js';
-import { collectWorkspaceEvidence } from '../verification/evidence-collector.js';
+import {
+  collectWorkspaceEvidence,
+  createSafeLocalCheckpoint,
+} from '../verification/evidence-collector.js';
 import { RunJournal } from './run-journal.js';
 import {
   assertValidTransition,
@@ -73,6 +76,7 @@ export class AutonomousOrchestrator {
     this.maxTurnsPerTask = opts.maxTurnsPerTask ?? 10;
     this.maxTransientRetries = opts.maxTransientRetries ?? 2;
     this.writerLock = opts.writerLock ?? globalWorkspaceWriterLock;
+    this.autoCheckpointOnVerify = Boolean(opts.autoCheckpointOnVerify);
     this.beforeVerifyHook = opts.beforeVerifyHook;
     this.onEvent = opts.onEvent;
 
@@ -586,12 +590,29 @@ export class AutonomousOrchestrator {
         });
 
         if (effectiveVerdict === 'PASS' && requiredChecksPassed) {
+          let checkpoint = null;
+          if (this.autoCheckpointOnVerify) {
+            checkpoint = createSafeLocalCheckpoint({
+              workspaceRoot: this.workspaceRoot,
+              taskId: taskSpec.taskId,
+              filesToStage: fullEvidence.actualChangedFiles,
+            });
+            this.journal.append('checkpoint_created', {
+              taskId: taskSpec.taskId,
+              runId,
+              ...checkpoint,
+            });
+          }
           this._transition(RUN_STATES.TASK_VERIFIED, {
             completedTaskIds: [...this.state.completedTaskIds, taskSpec.taskId],
             activeRunId: null,
             taskStates: {
               ...this.state.taskStates,
-              [taskSpec.taskId]: { status: 'verified', attempts: attempt },
+              [taskSpec.taskId]: {
+                status: 'verified',
+                attempts: attempt,
+                ...(checkpoint?.sha ? { checkpointSha: checkpoint.sha } : {}),
+              },
             },
           });
           return {
@@ -600,6 +621,7 @@ export class AutonomousOrchestrator {
             runId,
             attempts: attemptHistory,
             summary: review.summary,
+            checkpoint,
             evidence: fullEvidence,
           };
         }

@@ -82,6 +82,8 @@ export async function requestSupervisorReview({
     allowedPaths: taskSpec.allowedPaths,
     attempt,
     actualChangedFiles: evidenceBundle.actualChangedFiles,
+    trackedModifiedFiles: evidenceBundle.trackedModifiedFiles ?? [],
+    untrackedNewFiles: evidenceBundle.untrackedNewFiles ?? [],
     outOfScopeChangedFiles: evidenceBundle.outOfScopeChangedFiles,
     excludedSensitiveFiles: evidenceBundle.excludedSensitiveFiles,
     gitStatus: evidenceBundle.gitStatus,
@@ -101,6 +103,7 @@ export async function requestSupervisorReview({
     'You are the Supervisor and Code Reviewer for Nexus AI IDE.',
     'Review the ACTUAL local workspace evidence and deterministic test outputs below.',
     'Do NOT trust claimed success if tests failed or acceptance criteria are unmet.',
+    'Note: newly created untracked files are provided in full under fileSnippets and listed in untrackedNewFiles (they will not appear in gitDiff, which covers tracked file edits).',
     'Respond with STRICT JSON ONLY (no markdown prose outside JSON) matching this exact shape:',
     JSON.stringify({
       schemaVersion: TASK_CONTRACT_VERSION,
