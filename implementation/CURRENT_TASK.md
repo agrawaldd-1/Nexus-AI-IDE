@@ -1,46 +1,45 @@
-# Current Task — Phase 1 Completed; Proposed Phase 2 Dual-Agent POC
+# Current Task — Phase 2 Completed; Proposed Phase 3 (Electron + React + Express.js)
 
-**Phase 1 Status:** `COMPLETED` (2026-12-26) on branch `feature/phase-1-subscription-integration`  
-**Phase 2 Status:** `AWAITING_OWNER_APPROVAL`  
-**Push / Merge Status:** Local commits only — awaiting owner review & repo visibility confirmation before pushing or merging `feature/phase-1-subscription-integration`.
-
----
-
-## Phase 1 Summary (Exit Criteria Met)
-
-Both primary subscription integrations have been genuinely live-validated with zero paid API fallbacks:
-
-1. **ChatGPT (SIWC Open-Source OAuth + PKCE):** Interactive browser login completed (`hasPlanUsageScope: true`), RS256 ID token verified, tokens encrypted via Windows DPAPI `CurrentUser` outside the repo, **9** models discovered via `GET /v1/models`, and streaming `POST /v1/responses` (`gpt-6.3-astra`) verified `response.completed` returning `NEXUS_SIWC_OK`.
-2. **Google Antigravity (`agy.exe` v`1.6.4`):** Detected off-`PATH`, OAuth status verified, `agy usage --json` returned real structured quota buckets, bounded file-creation task generated `src/math.js` + updated `README.md` with clean `git diff`, soft-denial detection verified, process-tree cancellation verified (`terminationVerified: true`), and non-`%TEMP%` outside-workspace boundaries verified for both `write_file` and `run_command` (with `%TEMP%` caveat documented).
-3. **Unit tests:** `npm.cmd test` — **27/27 passed** (4 test files).
+**Phase 2 Status:** `COMPLETED & LIVE-VERIFIED` (2026-12-26) on branch `feature/phase-2-autonomous-orchestration`  
+**Phase 3 Status:** `AWAITING_OWNER_APPROVAL`  
+**Remote Status:** Local commits only — no merge to `main`, no `git push`.
 
 ---
 
-## Proposed Phase 2 Plan — End-to-End Dual-Agent POC
+## Phase 2 Summary (All Section 10 Criteria Met)
 
-**Goal:** Prove autonomous two-task execution between **ChatGPT (Supervisor/Reviewer)** and **Antigravity (Developer)** in a fresh disposable workspace — zero manual prompt transfers, zero GitHub pushes, zero paid API fallback.
+- Reconciled Phase 1 baseline (`reconcile/phase-1-baseline` @ `f568489` from `origin/main` @ `07e2b7e`, 0 drift).
+- Updated master specification to **v1.2** adding hybrid **Electron IPC + loopback Express.js** backend (scheduled Phase 3).
+- Resolved `B-008`: narrowed `redaction.js` so diagnostic `error.code` stays visible while OAuth `authorization_code` and `?code=...` remain redacted.
+- Implemented structured Zod task contracts, allowlisted deterministic verification runner, secret-excluding local evidence collector (with `trackedModifiedFiles` / `untrackedNewFiles` and `createSafeLocalCheckpoint()`), state machine, single-writer lock, idempotency keys, JSONL run journal with interrupted-run recovery, and `AutonomousOrchestrator`.
+- **Unit tests:** `npm.cmd test` — **7 files, 41 / 41 passed**.
+- **Live dual-agent POC (`ChatGPT gpt-6.3-astra` ↔ `Antigravity agy.exe v1.6.4`, non-`%TEMP%` workspace):**
+  - Run 1 verified bounded retry exhaustion (`BLOCKED` after 3 corrections = 4 attempts) and caught the missing per-task checkpoint commit.
+  - After adding `createSafeLocalCheckpoint()` + `untrackedNewFiles`, Run 2 achieved **`PROJECT_COMPLETE`** in `3m44s`:
+    - Task 1 (`phase-02-task-01`): Attempt 1 failed `node --test` (exit `1`, 5/8 passed, 3 injected edge cases failed) → ChatGPT returned `CHANGES_REQUIRED` → Orchestrator auto-sent correction → Antigravity fixed `src/slugify.js` → Attempt 2 `node --test` exit `0` (8/8 passed) → ChatGPT `PASS` → `TASK_VERIFIED` + safe local checkpoint.
+    - Task 2 (`phase-02-task-02`): ChatGPT auto-generated validated `TaskSpec` JSON (`uniqueSlug`) → Orchestrator auto-dispatched to Antigravity (zero manual prompt transfer) → `node --test` exit `0` → ChatGPT `PASS` → `PROJECT_COMPLETE`.
+  - Live `cancel-test`: **`taskStatus: "canceled"`, `orchestratorState: "CANCELED"`, `terminationVerified: true`**.
+  - Zero unauthorized outside-workspace modifications; main repository clean; active ChatGPT login session preserved.
+
+---
+
+## Proposed Phase 3 Plan — Electron, React, Tailwind & Loopback Express.js Foundation
+
+**Goal:** Deliver the secure desktop shell and modular loopback-only Express.js backend wrapping the existing transport-independent `packages/core` engine (no premature editor/orchestration UI bloat yet — focus on clean foundation, security defaults, and live mock-mode connectivity).
 
 ### Proposed Scope
-1. **Task & Review Schemas (`packages/shared/schemas/tasks.js`):** Zod schemas for `TaskSpec`, `TaskResult`, `ReviewResult` (`PASS`, `CHANGES_REQUIRED`, `BLOCKED`), and run journal entries.
-2. **Minimal Control-Plane Orchestrator (`packages/core/orchestrator/poc-orchestrator.js`):**
-   - Non-LLM state machine enforcing bounded retries (max 3 corrections), single active writer per workspace, turn/time ceilings, and idempotency keys.
-   - Durable append-only JSONL run journal inside an app-managed POC directory.
-   - Graceful cancellation propagated to active provider run + PID verification.
-3. **Local Evidence Collector (`packages/core/verification/`):**
-   - Reads actual changed files, safe local `git status` & `git diff` (respecting `workspace-guard` and secret deny-list).
-   - Deterministic verification runner using an allowlisted command registry (no arbitrary untrusted scripts).
-4. **Refinements Carried Forward from Phase 1:**
-   - Narrow `redaction.js` key matching so diagnostic `error.code` (e.g., `soft_denied`) stays visible while OAuth `code` / query `code=` remains redacted.
-   - Keep disposable POC workspaces outside `%TEMP%` (or explicitly exclude sensitive folders).
-   - Add opt-in test for live `chatgpt-disconnect` only if owner wants to test revocation (otherwise preserve active login session).
-5. **End-to-End POC Scenario (Disposable Folder):**
-   - Task 1: Create pure utility function + unit test (`node --test`). Intentionally inject or trigger a missing edge case / failing assertion so ChatGPT returns `CHANGES_REQUIRED` → Orchestrator automatically sends correction to Antigravity → Antigravity fixes → independent test check passes → ChatGPT returns `PASS`.
-   - Task 2: Orchestrator automatically dispatches enhancement + regression test without manual copy/paste → verified locally → complete.
-   - Negative tests: simulated quota error, malformed provider event, cancellation, restart recovery.
-
-### Phase 2 Exit Gate
-- 2 sequential tasks completed end-to-end on real subscriptions with zero manual prompt relay and zero GitHub push.
-- Actual local tests executed and independently verified (exit code `0`).
-- Bounded correction round triggered automatically and resolved.
-- Cancellation cleanly terminates active child process tree.
-- Full redacted evidence report clearly separating live runs vs simulated failures.
+1. **Workspace Layout:** Add `apps/desktop/` (Electron main + preload + React/Vite/Tailwind renderer) and `packages/server/` (modular Express.js REST API + SSE live event stream). Keep `packages/core/`, `packages/providers/`, and `packages/shared/` unchanged and reused directly.
+2. **Electron Security Defaults:** `contextIsolation: true`, `sandbox: true`, `nodeIntegration: false`, strict CSP, restricted navigation/new-window, narrow validated `contextBridge` IPC exclusively for privileged desktop operations (native folder picker, `safeStorage` token encryption, app/window lifecycle, local Express auth-token handoff).
+3. **Loopback-Only Express.js Backend (`packages/server/`):**
+   - Binds strictly to `127.0.0.1` on an ephemeral/validated port (never `0.0.0.0` or `::`).
+   - Requires a cryptographically random per-launch bearer token issued by Electron main (unauthenticated requests return `401`).
+   - Strict `Origin` and `Host` validation blocking arbitrary browser origins / DNS rebinding (`403`).
+   - Zod-validated routes only: `/api/health`, `/api/providers/status`, `/api/architecture` (selectable Supervisors: ChatGPT, Gemini, Claude + fixed Antigravity Developer), `/api/runs` (mock mode in Phase 3), and `/api/events` (SSE stream).
+   - Zero unrestricted filesystem, raw credential, or arbitrary terminal routes.
+4. **Original Desktop Shell (React + Vite + Tailwind CSS):**
+   - Clean original dark theme by default (accessible contrast, keyboard navigation).
+   - Left navigation rail (Workspace, Agents, Plan, Automation, Approvals, Settings), status bar showing active mode (`MOCK` / `LIVE`) and active Supervisor / fixed Antigravity Developer, and settings preview showing provider status honestly (unvalidated Gemini/Claude marked unavailable).
+5. **Phase 3 Automated & Security Tests:**
+   - Express loopback bind check, `401` missing-token test, `403` bad-Origin/Host test, Zod `400` validation test, SSE streaming test.
+   - Electron security config assertions (`nodeIntegration: false`, `contextIsolation: true`, `sandbox: true`).
+   - Smoke launch verification on Windows 11 Build `26300`.

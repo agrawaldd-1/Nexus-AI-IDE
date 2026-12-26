@@ -85,3 +85,14 @@ All Phase 0 decisions recorded on **2026-12-26**.
 - **Decision:** Adopt a hybrid backend starting in **Phase 3**: Express.js provides modular local REST APIs + SSE/Socket.IO event streaming, while Electron IPC handles privileged desktop operations (native dialogs, `safeStorage`, window/app lifecycle). Bind Express strictly to `127.0.0.1` with per-launch local authorization, strict Origin/Host checks, Zod validation, and zero unrestricted filesystem/credential/terminal routes. Keep **Phase 2** focused on the transport-independent orchestration engine under `packages/core/`.
 - **Alternatives Considered:** IPC-only backend (diverges from finalized Express.js stack); exposing Express on all interfaces or without auth (rejected for severe local-machine security risk).
 - **Consequences:** Clean API boundaries, testable headless orchestration in Phase 2, and easy reuse by both Electron IPC and Express routes in Phase 3.
+
+
+## ADR-012: Per-Task Local Checkpointing, Deterministic Verification Gate Override & JSONL Run Journal
+- **Date:** 2026-12-26 | **Status:** Accepted
+- **Context:** During Live Phase 2 Run 1, ChatGPT strictly rejected Task 2 because Task 1's verified files remained untracked in `git status` and missing from `git diff`. Additionally, Phase 2 required crash-resilient state recovery and protection against erroneous Supervisor `PASS` verdicts.
+- **Decision:**
+  1. Support optional `autoCheckpointOnVerify` using `createSafeLocalCheckpoint()`, which stages ONLY explicitly validated non-secret relative paths (never `git add -A`, never pushes) so sequential tasks see clean per-task diffs.
+  2. Report `trackedModifiedFiles` and `untrackedNewFiles` separately in the evidence bundle alongside `fileSnippets` so reviewers clearly distinguish newly created files from edits to tracked files.
+  3. Enforce an authoritative deterministic verification gate in `AutonomousOrchestrator`: if any `required: true` verification check fails or `outOfScopeChangedFiles` is non-empty, `PASS` is overridden/blocked.
+  4. Persist redacted run events, agent messages, verification results, and reviews to an append-only JSONL journal (`run-journal.jsonl`) with atomic `project-state.json` snapshots; on restart, reconcile in-flight states to `BLOCKED` (`recoveryRequired: true`) so write tasks are never duplicated automatically.
+- **Consequences:** Clean task-scoped review evidence, zero accidental secret staging, and fail-closed crash recovery — proven live in Phase 2 Run 2 (`PROJECT_COMPLETE`).

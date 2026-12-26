@@ -102,6 +102,7 @@ async function runFullPoc() {
     projectId: 'nexus-phase2-demo',
     supervisorModel,
     developerAgentMode: 'accept-edits',
+    autoCheckpointOnVerify: true,
     maxCorrections: 3,
     maxTurnsPerTask: 10,
     onEvent: (evt) => {
@@ -153,7 +154,7 @@ async function runFullPoc() {
       phaseId: 'phase-02',
       title: 'Implement basic slugify utility and unit tests',
       objective:
-        'Create src/slugify.js exporting a named ES module function slugify(input) that converts a string to lowercase, replaces spaces with hyphens, and strips simple punctuation. Add basic tests in tests/slugify.test.js using node:test and node:assert/strict. Do not add extra ampersand replacement words unless requested.',
+        'Create src/slugify.js exporting a named ES module function slugify(input) that converts a string to lowercase, replaces spaces with hyphens, and strips simple punctuation. Add basic tests in tests/slugify.test.js using node:test and node:assert/strict.',
       allowedPaths: ['src/', 'tests/'],
       forbiddenPaths: ['.env', '.git/', 'outside workspace'],
       dependencies: [],

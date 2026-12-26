@@ -219,3 +219,17 @@ Auth check (`agy.exe login --status`) exited `0` locally. Live headless task exe
   - `%TEMP%` canary was writable by built-in `write_file` (consistent with official docs: "Workspace + temp dirs").
   - Non-`%TEMP%` `write_file` probe was **blocked/soft-denied** (`outsideWriteFileUntouched: true`).
   - Non-`%TEMP%` `run_command` probe was **blocked by Windows AppContainer** (`outsideCmdFileUntouched: true`, `Access to the path ... is denied.`).
+
+
+---
+
+## Phase 2 Live Dual-Agent Verification Addendum (2026-12-26)
+
+- **Active ChatGPT Session Preserved:** Existing DPAPI-encrypted Phase 1 SIWC login (`gpt-6.3-astra`) worked seamlessly across both Phase 2 live runs without re-login.
+- **Run 1 (Pre-Checkpoint Fix):** Verified Task 1 correction loop + strict ChatGPT review + bounded retry exhaustion (`BLOCKED` after 3 corrections = 4 attempts when Task 1 untracked files polluted Task 2's status). Usage: ChatGPT `19,606` tokens; Antigravity Gemini Weekly `94.1% → 93.5%`, 5h `76.3% → 74.1%`.
+- **Run 2 (With `createSafeLocalCheckpoint()` + `untrackedNewFiles`):** Achieved **`PROJECT_COMPLETE`** in `3m44s` with zero manual prompt relay and zero GitHub push.
+  - Task 1 (`phase-02-task-01`): 2 attempts (`exit 1` → `CHANGES_REQUIRED` → auto-correction → `exit 0` → `PASS` → local checkpoint).
+  - Task 2 (`phase-02-task-02`): Auto-generated `TaskSpec` JSON → auto-dispatched → `exit 0` → `PASS` (`outOfScopeChangedFiles: []`).
+  - Usage: ChatGPT `9,215` tokens (`7,480` in / `1,735` out); Antigravity Gemini Weekly `93.1% → 92.8%`, 5h `72.3% → 71.3%`; Claude & GPT `100%`.
+- **Live Cancellation (`cancel-test`):** `taskStatus: "canceled"`, `orchestratorState: "CANCELED"`, `terminationVerified: true`.
+- **Workspace Isolation:** `workspaceIsOutsideTemp: true`, `mainRepoClean: true`.

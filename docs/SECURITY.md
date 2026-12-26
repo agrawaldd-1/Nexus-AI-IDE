@@ -111,3 +111,14 @@ When the modular Express.js REST API and SSE/Socket.IO streaming server are intr
 3. **Cross-Origin & Host Protection:** Enforce strict `Origin` and `Host` header validation (block arbitrary browser origins, DNS rebinding, and cross-site requests with `403`).
 4. **Schema Validation:** Validate every route parameter, query string, and request body with Zod; reject unknown/oversized payloads.
 5. **Least-Privilege Endpoints Only:** Never expose unrestricted filesystem read/write routes, raw credential/token getters, or arbitrary shell execution endpoints over Express. All workspace paths still pass `workspace-guard.js`, and privileged desktop operations (native dialogs, `safeStorage`, window lifecycle) stay in Electron IPC.
+
+
+---
+
+## Phase 2 Security Updates & Residual Limitations (2026-12-26)
+
+1. **`B-008` Resolved (Redaction Refinement):** `SECRET_KEY_PATTERN` now redacts `authorization_code`, `auth_code`, `oauth_code`, and `verification_code` explicitly while preserving safe diagnostic `error.code` fields (e.g., `"soft_denied"`, `"subscription_sharing_usage_limit_exceeded"`). Query-string `?code=...` redaction in `TEXT_PATTERNS` remains active on every string value.
+2. **Non-`%TEMP%` Disposable Workspaces:** Live Phase 2 POC workspaces and journals run strictly under `%LOCALAPPDATA%\NexusAIIDE\poc-workspaces\` and `poc-journals\` — outside the repository, outside the shared system `%TEMP%` directory, and separate from `%LOCALAPPDATA%\NexusAIIDE\poc-auth\`.
+3. **Evidence Secret Exclusion:** `collectWorkspaceEvidence()` excludes all paths matching `isSecretPath()` from `git status`, `git diff`, and `fileSnippets`, and `createSafeLocalCheckpoint()` stages only explicitly validated non-secret files (never `git add -A`).
+4. **Authoritative Deterministic Verification Gate:** `AutonomousOrchestrator` refuses any Supervisor `PASS` verdict when a required deterministic check failed (`exitCode !== 0` or `timedOut`) or when `outOfScopeChangedFiles` is non-empty.
+5. **Residual Sandbox Limitation (Honest Record):** On Windows, Antigravity's built-in `write_file` tool still allows writes inside `%TEMP%` by design ("Workspace + temp dirs"), and folders outside the user profile remain readable inside the Windows AppContainer sandbox. Never store secrets in `%TEMP%` or world-readable shared directories.

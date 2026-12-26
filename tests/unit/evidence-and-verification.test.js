@@ -4,7 +4,10 @@ import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { describe, expect, it } from 'vitest';
 import { runApprovedVerification } from '../../packages/core/verification/command-registry.js';
-import { collectWorkspaceEvidence } from '../../packages/core/verification/evidence-collector.js';
+import {
+  collectWorkspaceEvidence,
+  createSafeLocalCheckpoint,
+} from '../../packages/core/verification/evidence-collector.js';
 import { UnsupportedCapabilityError } from '../../packages/shared/errors.js';
 
 function initGitTempRepo() {
@@ -76,12 +79,26 @@ describe('Local evidence collector', () => {
       });
 
       expect(ev.actualChangedFiles).toContain('src/base.js');
+      expect(ev.trackedModifiedFiles).toContain('src/base.js');
+      expect(ev.untrackedNewFiles).toContain('outside-scope.txt');
       expect(ev.outOfScopeChangedFiles).toEqual(['outside-scope.txt']);
       expect(ev.excludedSensitiveFiles).toContain('.env');
       expect(ev.actualChangedFiles).not.toContain('.env');
       expect(ev.gitDiff).toContain('export const x = 2;');
       expect(ev.gitDiff).not.toContain('super-secret-value');
       expect(JSON.stringify(ev.fileSnippets)).not.toContain('super-secret-value');
+
+      // Safe local checkpoint stages ONLY non-secret requested files (never .env).
+      const cp = createSafeLocalCheckpoint({
+        workspaceRoot: dir,
+        taskId: 'task-cp-1',
+        filesToStage: ['src/base.js', '.env'],
+      });
+      expect(cp.committed).toBe(true);
+      expect(cp.sha).toBeTruthy();
+      expect(cp.stagedFiles).toEqual(['src/base.js']);
+      const tracked = spawnSync('git', ['ls-files'], { cwd: dir, shell: false, encoding: 'utf8' }).stdout;
+      expect(tracked).not.toContain('.env');
     } finally {
       fs.rmSync(dir, { recursive: true, force: true });
     }
