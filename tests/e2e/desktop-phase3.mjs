@@ -48,11 +48,12 @@ try {
   await page.getByRole('button', { name: 'Agent Control' }).click();
   await page.waitForSelector('text=MOCK DEMONSTRATION MODE', { timeout: 5_000 });
   await page.getByRole('button', { name: 'Emit Mock Run Events' }).click();
-  await page.waitForSelector('text=MOCK_RUN_STARTED', { timeout: 5_000 });
+  await page.waitForSelector('text=Agent Collaboration (MOCK)', { timeout: 5_000 });
   await page.screenshot({ path: path.join(SCREENSHOT_DIR, '02-agent-control-mock-timeline.png') });
 
-  // Navigate to Settings
+  // Navigate to Settings -> General & System
   await page.getByRole('button', { name: 'Settings', exact: true }).first().click();
+  await page.getByRole('button', { name: /General & System/ }).click();
   await page.waitForSelector('text=Application Settings', { timeout: 5_000 });
   await page.screenshot({ path: path.join(SCREENSHOT_DIR, '03-settings-and-providers.png') });
 

@@ -16,7 +16,7 @@ export const useAppStore = create((set, get) => ({
     defaultSupervisor: 'chatgpt',
     fontSize: 13,
     compactMode: false,
-    showRightPanel: true,
+    showRightPanel: false,
   },
   isMaximized: false,
 

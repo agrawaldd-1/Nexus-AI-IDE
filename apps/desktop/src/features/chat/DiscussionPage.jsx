@@ -180,25 +180,19 @@ export function DiscussionPage() {
   return (
     <div className="flex h-full min-h-0 overflow-hidden rounded-lg border border-[var(--nexus-border)] bg-[var(--nexus-panel)]">
       {/* Left Conversation Sidebar */}
-      <aside className="flex w-64 shrink-0 flex-col border-r border-[var(--nexus-border)] bg-[#131923]">
-        <div className="flex items-center justify-between border-b border-[var(--nexus-border)] p-3">
-          <span className="text-xs font-semibold uppercase tracking-wider text-[var(--nexus-muted)]">
-            Conversations
-          </span>
+      <aside className="flex w-64 shrink-0 flex-col border-r border-[var(--nexus-border)] bg-[var(--nexus-panel)]">
+        <div className="border-b border-[var(--nexus-border)] p-3 space-y-2.5">
           <button
             type="button"
             onClick={handleNewConversation}
             title="New Conversation"
             data-testid="new-conversation-btn"
-            className="inline-flex items-center gap-1 rounded bg-[var(--nexus-accent)] px-2 py-1 text-[11px] font-medium text-[#0A1017] hover:opacity-90"
+            className="flex w-full items-center justify-center gap-1.5 rounded-lg bg-[var(--nexus-accent)] px-3 py-2 text-xs font-semibold text-[#081217] hover:opacity-90"
           >
             <MessageSquarePlus className="h-3.5 w-3.5" />
-            New
+            New conversation
           </button>
-        </div>
-
-        <div className="border-b border-[var(--nexus-border)] p-2">
-          <div className="flex items-center gap-1.5 rounded border border-[var(--nexus-border)] bg-[var(--nexus-bg)] px-2 py-1">
+          <div className="flex items-center gap-1.5 rounded-lg border border-[var(--nexus-border)] bg-[#0E151E] px-2.5 py-1.5">
             <Search className="h-3.5 w-3.5 text-[var(--nexus-muted)]" />
             <input
               type="text"
@@ -451,10 +445,10 @@ export function DiscussionPage() {
                 <div
                   key={msg.id}
                   data-testid={`chat-message-${msg.role}`}
-                  className={`rounded-lg border p-3.5 ${
+                  className={`rounded-xl border p-4 ${
                     isUser
-                      ? 'ml-8 border-slate-700/80 bg-[#1B2432]'
-                      : 'mr-8 border-[var(--nexus-border)] bg-[#111721]'
+                      ? 'ml-10 border-[var(--nexus-border)] bg-[#141D28]'
+                      : 'mr-6 border-violet-500/25 bg-[#151424]'
                   }`}
                 >
                   <div className="mb-2 flex items-center justify-between text-[11px] text-[var(--nexus-muted)]">
