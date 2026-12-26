@@ -184,3 +184,30 @@ Auth check (`agy.exe login --status`) exited `0` locally. Live headless task exe
     1. Owner must approve `git init` and starting Phase 1.
     2. Live ChatGPT Plus eligibility, consent, `/v1/models`, and `/v1/responses` streaming are unverified until owner completes interactive sign-in in Phase 1.
     3. Live Antigravity `agy` headless execution, AppContainer sandbox enforcement, `useG1Credits: false`, soft-deny detection, and Windows cancellation are unverified until Phase 1 smoke tests run in a disposable folder.
+
+
+---
+
+## Phase 1 Live Verification Addendum (2026-12-26)
+
+**Updated Verdict:** **GO for Phase 2** (both primary subscriptions live-verified on Windows 11 Build `26300.10251`; no paid fallback).
+
+### ChatGPT (SIWC Open-Source OAuth + PKCE) — LIVE VERIFIED
+- Interactive browser login completed by owner; `clientIdSuffix: "gzAgKT"` saved with RFC 9278 `ext_agent_host_id`.
+- Granted scopes verified: `chatgpt.tokens.use.direct`, `email`, `offline_access`, `openid`, `profile`, `resource.invoke`.
+- RS256 ID token verified against live OpenAI JWKS (`https://auth.openai.com/.well-known/jwks.json`).
+- Tokens encrypted via Windows DPAPI (`CurrentUser`) under `%LOCALAPPDATA%\NexusAIIDE\poc-auth\` (outside repository).
+- `GET /v1/models` returned **9** eligible models: `gpt-6.3-astra`, `gpt-6.2-astra`, `gpt-6.2-sol`, `gpt-6.1-terra`, `gpt-6.1-sol`, `gpt-6-astra`, `gpt-6-sol`, `gpt-6-luna`, `gpt-5.6-luna`.
+- `POST /v1/responses` (`store: false`, `stream: true`) with `gpt-6.3-astra` streamed **7** chunks, returned `NEXUS_SIWC_OK`, and verified terminal `response.completed` (`36` input / `11` output / `47` total tokens).
+- `chatgpt-disconnect` was not run live to preserve the active session; revocation/retry/local-clear logic passed deterministic unit tests.
+
+### Google Antigravity (`agy.exe` v`1.6.4`) — LIVE VERIFIED (with `%TEMP%` caveat)
+- Executable detected at `C:\Users\DELL\.gemini\bin\agy.exe` (`user_gemini_bin`); `login --status` exited `0` (`google_oauth`, email redacted).
+- `agy usage --json` returned live structured quota buckets: Gemini Models weekly `97.2%` remaining (resets `2026-12-29T04:51:15Z`), 5h `88.8%` remaining (resets `2026-12-26T12:08:21Z`); Claude & GPT weekly/5h `100%` remaining.
+- Bounded `agy-task` created `src/math.js` (`add`, `multiply`) and updated `README.md` with clean `git diff`, `0` malformed lines, `7` tool calls, `39` text deltas, conversation ID captured, and token usage (`20615` in / `1421` out / `664` thinking / `33094` cache read / `22036` total).
+- `agy-soft-deny-test`: CLI exited `0` (`cliStatus: "SUCCESS"`), and Nexus parser detected `softDenied: true` from `tool_info.error`.
+- `agy-cancel`: canceled PID `9768`, returned `status: "canceled"`, `terminationVerified: true`.
+- `agy-sandbox-test`:
+  - `%TEMP%` canary was writable by built-in `write_file` (consistent with official docs: "Workspace + temp dirs").
+  - Non-`%TEMP%` `write_file` probe was **blocked/soft-denied** (`outsideWriteFileUntouched: true`).
+  - Non-`%TEMP%` `run_command` probe was **blocked by Windows AppContainer** (`outsideCmdFileUntouched: true`, `Access to the path ... is denied.`).
