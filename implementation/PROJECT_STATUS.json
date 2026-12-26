@@ -4,18 +4,19 @@
   "masterPlanVersion": "1.0",
   "masterPlanPath": "Nexus-AI-IDE-Master-Execution-Plan.md",
   "updatedAt": "2026-12-26",
-  "currentPhase": "phase-0",
-  "nextProposedPhase": "phase-1",
+  "currentPhase": "phase-1",
+  "nextProposedPhase": "phase-2",
   "git": {
     "initialized": true,
     "awaitingOwnerApproval": false,
-    "branch": "main",
+    "branch": "feature/phase-1-subscription-integration",
     "remote": "origin",
-    "currentCommit": "6f6dd29"
+    "baselineMainCommit": "8f3826f1b3a20b83b3d7fdd06524460382f7087d",
+    "currentCommit": "8f3826f"
   },
   "phases": {
     "phase-0": "completed",
-    "phase-1": "awaiting_approval",
+    "phase-1": "in_progress",
     "phase-2": "not_started",
     "phase-3": "not_started",
     "phase-4": "not_started",
@@ -87,12 +88,6 @@
     "missingOptionalClis": ["pnpm", "gh", "rustc", "cargo", "codex", "gemini"]
   },
   "blockers": [
-    {
-      "id": "B-001",
-      "severity": "gate",
-      "phase": "phase-1",
-      "summary": "Owner approval required to begin Phase 1 POC implementation (Git repository initialized on main)."
-    },
     {
       "id": "B-002",
       "severity": "gate",
