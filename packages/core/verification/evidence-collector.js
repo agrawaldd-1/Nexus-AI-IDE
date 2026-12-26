@@ -1,6 +1,6 @@
 import fs from 'node:fs';
-import path from 'node:path';
 import { spawnSync } from 'node:child_process';
+import { ProviderError } from '../../shared/errors.js';
 import { redactSensitiveText } from '../../shared/security/redaction.js';
 import {
   canonicalizeWorkspaceRoot,
@@ -24,27 +24,43 @@ function isPathInsideAnyScope(relPath, scopes) {
   return false;
 }
 
-function parsePorcelainStatus(stdout) {
+/**
+ * Parse NUL-delimited `git status --porcelain=v1 -z -uall` output safely.
+ * Handles spaces, quotes, Unicode, and renames/copies without escaping bugs.
+ * @param {string} stdout
+ */
+function parsePorcelainStatusZ(stdout) {
   const entries = [];
   const seen = new Set();
-  for (const rawLine of stdout.split(/\r?\n/)) {
-    if (!rawLine || rawLine.length < 4) continue;
-    const statusCode = rawLine.slice(0, 2);
-    let filePart = rawLine.slice(3).trim();
-    if (filePart.includes(' -> ')) {
-      filePart = filePart.split(' -> ').pop().trim();
-    }
-    if (filePart.startsWith('"') && filePart.endsWith('"')) {
-      filePart = filePart.slice(1, -1);
-    }
+  const tokens = stdout.split('\0');
+  for (let i = 0; i < tokens.length; i += 1) {
+    const token = tokens[i];
+    if (!token || token.length < 4) continue;
+    const statusCode = token.slice(0, 2);
+    const filePart = token.slice(3);
     if (!filePart) continue;
+    // Renames ('R') and copies ('C') emit a second NUL-terminated source path.
+    if (statusCode[0] === 'R' || statusCode[0] === 'C') {
+      i += 1;
+    }
     const norm = normalizeRel(filePart);
     if (!seen.has(norm)) {
       seen.add(norm);
-      entries.push({ path: norm, isUntracked: statusCode === '??' });
+      entries.push({ path: norm, isUntracked: statusCode === '??', statusCode });
     }
   }
   return entries;
+}
+
+/**
+ * Parse NUL-delimited file list from `git diff --cached --name-only -z`.
+ * @param {string} stdout
+ */
+function parseNulFileList(stdout) {
+  return stdout
+    .split('\0')
+    .filter((s) => s.length > 0)
+    .map(normalizeRel);
 }
 
 /**
@@ -67,14 +83,20 @@ export function collectWorkspaceEvidence({
 }) {
   const safeRoot = canonicalizeWorkspaceRoot(workspaceRoot);
 
-  const statusRes = spawnSync('git', ['status', '--porcelain', '-uall'], {
+  const statusRes = spawnSync('git', ['status', '--porcelain=v1', '-z', '-uall'], {
     cwd: safeRoot,
     shell: false,
     encoding: 'utf8',
+    timeout: 15_000,
     windowsHide: true,
   });
-  const statusOut = statusRes.status === 0 ? statusRes.stdout : '';
-  const allChanged = parsePorcelainStatus(statusOut);
+  if (statusRes.error || statusRes.status !== 0) {
+    throw new ProviderError(
+      `Evidence collection failed (fail-closed): git status exited ${statusRes.status ?? 'error'}: ${redactSensitiveText(statusRes.stderr || statusRes.error?.message || '')}`,
+      { provider: 'verification', code: 'evidence_collection_failed' },
+    );
+  }
+  const allChanged = parsePorcelainStatusZ(statusRes.stdout ?? '');
 
   const actualChangedFiles = [];
   const trackedModifiedFiles = [];
@@ -150,20 +172,21 @@ export function collectWorkspaceEvidence({
       cwd: safeRoot,
       shell: false,
       encoding: 'utf8',
+      timeout: 15_000,
       windowsHide: true,
     });
-    if (diffRes.status === 0) {
-      gitDiff = redactSensitiveText(diffRes.stdout.slice(0, maxTotalBytes));
+    if (diffRes.error || diffRes.status !== 0) {
+      throw new ProviderError(
+        `Evidence collection failed (fail-closed): git diff exited ${diffRes.status ?? 'error'}: ${redactSensitiveText(diffRes.stderr || diffRes.error?.message || '')}`,
+        { provider: 'verification', code: 'evidence_collection_failed' },
+      );
     }
+    gitDiff = redactSensitiveText((diffRes.stdout ?? '').slice(0, maxTotalBytes));
   }
 
-  const safeStatusLines = statusOut
-    .split(/\r?\n/)
-    .filter((line) => {
-      if (!line.trim()) return false;
-      const rel = line.slice(3).trim();
-      return !isSecretPath(rel);
-    });
+  const safeStatusLines = allChanged
+    .filter((entry) => !isSecretPath(entry.path))
+    .map((entry) => `${entry.statusCode} ${entry.path}`);
 
   return {
     workspaceRoot: safeRoot,
@@ -207,6 +230,35 @@ export function createSafeLocalCheckpoint({ workspaceRoot, taskId, filesToStage 
     return { committed: false, sha: null, stagedFiles: [] };
   }
 
+  // 1. Inspect initial staged index — never silently unstage or include unrelated user changes.
+  const preStagedRes = spawnSync('git', ['diff', '--cached', '--name-only', '-z'], {
+    cwd: safeRoot,
+    shell: false,
+    encoding: 'utf8',
+    timeout: 10_000,
+    windowsHide: true,
+  });
+  if (preStagedRes.error || preStagedRes.status !== 0) {
+    return {
+      committed: false,
+      sha: null,
+      stagedFiles: [],
+      reason: 'git_index_check_failed',
+    };
+  }
+  const preStaged = parseNulFileList(preStagedRes.stdout ?? '');
+  const safeSet = new Set(safeFiles.map((f) => f.toLowerCase()));
+  const unrelatedPreStaged = preStaged.filter((f) => !safeSet.has(f.toLowerCase()));
+  if (unrelatedPreStaged.length > 0) {
+    return {
+      committed: false,
+      sha: null,
+      stagedFiles: [],
+      reason: 'unrelated_staged_changes',
+      unrelatedPreStaged,
+    };
+  }
+
   const addRes = spawnSync('git', ['add', '--', ...safeFiles], {
     cwd: safeRoot,
     shell: false,
@@ -217,14 +269,28 @@ export function createSafeLocalCheckpoint({ workspaceRoot, taskId, filesToStage 
     return { committed: false, sha: null, stagedFiles: [] };
   }
 
-  const stagedCheck = spawnSync('git', ['diff', '--cached', '--name-only'], {
+  const stagedCheck = spawnSync('git', ['diff', '--cached', '--name-only', '-z'], {
     cwd: safeRoot,
     shell: false,
     encoding: 'utf8',
     windowsHide: true,
   });
-  if (stagedCheck.status !== 0 || !stagedCheck.stdout.trim()) {
+  if (stagedCheck.status !== 0) {
     return { committed: false, sha: null, stagedFiles: [] };
+  }
+  const actualStaged = parseNulFileList(stagedCheck.stdout ?? '');
+  if (actualStaged.length === 0) {
+    return { committed: false, sha: null, stagedFiles: [] };
+  }
+  const unexpectedStaged = actualStaged.filter((f) => !safeSet.has(f.toLowerCase()));
+  if (unexpectedStaged.length > 0) {
+    return {
+      committed: false,
+      sha: null,
+      stagedFiles: [],
+      reason: 'unexpected_staged_files',
+      unexpectedStaged,
+    };
   }
 
   const commitMsg = `checkpoint(${String(taskId).replace(/[^a-zA-Z0-9._-]/g, '_')}): verified`;

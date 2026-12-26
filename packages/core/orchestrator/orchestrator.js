@@ -430,10 +430,25 @@ export class AutonomousOrchestrator {
         }
 
         this._transition(RUN_STATES.EVIDENCE_CAPTURE);
-        const initialEvidence = collectWorkspaceEvidence({
-          workspaceRoot: this.workspaceRoot,
-          taskSpec,
-        });
+        let initialEvidence;
+        try {
+          initialEvidence = collectWorkspaceEvidence({
+            workspaceRoot: this.workspaceRoot,
+            taskSpec,
+          });
+        } catch (err) {
+          const code = err instanceof ProviderError ? err.code : 'evidence_collection_failed';
+          this._recordMessage('orchestrator', supervisorProvider, 'blocker', err.message, { code }, taskSpec.taskId, runId);
+          this._transition(RUN_STATES.BLOCKED, { activeRunId: null });
+          return {
+            status: 'blocked',
+            reason: code,
+            error: err instanceof ProviderError ? err.toSafeJSON() : { message: err.message },
+            taskId: taskSpec.taskId,
+            runId,
+            attempts: attemptHistory,
+          };
+        }
 
         const taskResult = TaskResultSchema.parse({
           schemaVersion: TASK_CONTRACT_VERSION,

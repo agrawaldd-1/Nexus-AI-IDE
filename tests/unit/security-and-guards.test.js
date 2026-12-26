@@ -54,6 +54,23 @@ describe('Sensitive-data redaction', () => {
     expect(out.oauth_code).toBe('[REDACTED]');
     expect(out.auth_code).toBe('[REDACTED]');
   });
+
+  it('redacts session tokens, x-nexus-auth headers, raw JSON strings, and nested Error objects', () => {
+    const err = new Error('Header x-nexus-auth: superSecretHeader123 failed');
+    err.code = 'unauthorized';
+    const out = redactObject({
+      session_id: 'sess-secret-1',
+      sessionToken: 'st-secret-2',
+      rawJson: '{"access_token":"tok123","session_id":"s99"}',
+      nestedErr: err,
+    });
+    expect(out.session_id).toBe('[REDACTED]');
+    expect(out.sessionToken).toBe('[REDACTED]');
+    expect(out.rawJson).not.toContain('tok123');
+    expect(out.rawJson).not.toContain('s99');
+    expect(out.nestedErr.message).not.toContain('superSecretHeader123');
+    expect(out.nestedErr.code).toBe('unauthorized');
+  });
 });
 
 describe('Workspace boundary guard', () => {

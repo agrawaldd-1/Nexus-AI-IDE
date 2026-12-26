@@ -99,8 +99,50 @@ describe('Local evidence collector', () => {
       expect(cp.stagedFiles).toEqual(['src/base.js']);
       const tracked = spawnSync('git', ['ls-files'], { cwd: dir, shell: false, encoding: 'utf8' }).stdout;
       expect(tracked).not.toContain('.env');
+
+      // Refuses checkpoint if unrelated user file is pre-staged without unstaging it.
+      fs.writeFileSync(path.join(dir, 'user-staged.txt'), 'keep staged\n', 'utf8');
+      spawnSync('git', ['add', 'user-staged.txt'], { cwd: dir, shell: false });
+      fs.writeFileSync(path.join(dir, 'src', 'base.js'), 'export const x = 3;\n', 'utf8');
+      const blockedCp = createSafeLocalCheckpoint({
+        workspaceRoot: dir,
+        taskId: 'task-cp-2',
+        filesToStage: ['src/base.js'],
+      });
+      expect(blockedCp.committed).toBe(false);
+      expect(blockedCp.reason).toBe('unrelated_staged_changes');
+      const stillStaged = spawnSync('git', ['diff', '--cached', '--name-only'], {
+        cwd: dir,
+        shell: false,
+        encoding: 'utf8',
+      }).stdout;
+      expect(stillStaged).toContain('user-staged.txt');
     } finally {
       fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('handles spaces/Unicode filenames and fails closed when git status fails', () => {
+    const dir = initGitTempRepo();
+    const nonGit = fs.mkdtempSync(path.join(os.tmpdir(), 'nexus-nongit-'));
+    try {
+      const unicodeFile = 'src/my file café.js';
+      fs.writeFileSync(path.join(dir, unicodeFile), 'export const c = 1;\n', 'utf8');
+      const ev = collectWorkspaceEvidence({
+        workspaceRoot: dir,
+        taskSpec: { allowedPaths: ['src/'], forbiddenPaths: ['.env', '.git/'] },
+      });
+      expect(ev.actualChangedFiles).toContain(unicodeFile);
+
+      expect(() =>
+        collectWorkspaceEvidence({
+          workspaceRoot: nonGit,
+          taskSpec: { allowedPaths: ['src/'], forbiddenPaths: ['.env', '.git/'] },
+        }),
+      ).toThrow(/fail-closed/i);
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+      fs.rmSync(nonGit, { recursive: true, force: true });
     }
   });
 });
