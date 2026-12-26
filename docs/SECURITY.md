@@ -87,3 +87,27 @@ Official docs (`antigravity.google/docs/sandbox` and `/docs/cli/modes`) expose i
 - **No unattended background loops:** On personal consumer subscriptions, keep all agent invocations user-initiated and bounded (no background cron/daemon loops).
 - **Explicit approval required (or prohibited by default):** remote `git push`, deployment, billing/credit changes, package publishing, deleting outside workspace, installing unexpected global dependencies, persistent background services, privilege escalation, and modifying existing `AGENTS.md`.
 - **Redaction:** Scrub bearer tokens, OAuth codes, `id_token_hint`, cookies, API keys, and owner email addresses from committed reports and exported logs.
+
+
+---
+
+## Phase 1 Empirical Security Findings (2026-12-26)
+
+1. **`%TEMP%` Write Access Caveat (Observed Live):** Antigravity's built-in `write_file` tool can write inside `%TEMP%` (`AppData\Local\Temp`) even when `--sandbox`, `enableTerminalSandbox: true`, and `allowNonWorkspaceAccess: false` are set — matching official docs ("Workspace + temp dirs"). Never place secrets or auth stores inside `%TEMP%`.
+2. **Non-`%TEMP%` Boundary Verified (Observed Live):** Both `write_file` (soft-denied via `allowNonWorkspaceAccess: false`) and `run_command` (denied at OS level by Windows AppContainer with `Access to the path ... is denied.`) failed to modify a harmless non-`%TEMP%` canary directory under `%LOCALAPPDATA%`.
+3. **DPAPI Auth Store Protection:** ChatGPT SIWC tokens live encrypted via Windows DPAPI (`CurrentUser`) under `%LOCALAPPDATA%\NexusAIIDE\poc-auth\`. Every Antigravity ephemeral `--settings` config adds explicit `read_file` and `write_file` deny rules covering that directory.
+4. **DPAPI Stdin/Stdout Transport:** Encryption/decryption payloads pass strictly over `stdin`/`stdout` with `shell: false`; zero secrets are ever passed via command-line arguments or environment variables.
+5. **Minor Over-Redaction Note (`B-008`):** `redactObject()` currently treats any key named `code` as sensitive, which masks safe diagnostic `error.code` values (like `"soft_denied"`) in printed JSON. Tracked for targeted narrowing in Phase 2 (keep OAuth query/token `code` redacted).
+
+
+---
+
+## Local Express.js Backend Security Rules (Phase 3+ Specification)
+
+When the modular Express.js REST API and SSE/Socket.IO streaming server are introduced in Phase 3:
+
+1. **Loopback Binding Only:** Bind strictly to `127.0.0.1` (never `0.0.0.0` or `::`), using an ephemeral or validated local port.
+2. **Per-Launch Local Authorization:** Generate a cryptographically random bearer/session token in the Electron main process at startup and pass it strictly through the trusted preload/IPC bridge; reject unauthenticated HTTP/WS requests with `401`.
+3. **Cross-Origin & Host Protection:** Enforce strict `Origin` and `Host` header validation (block arbitrary browser origins, DNS rebinding, and cross-site requests with `403`).
+4. **Schema Validation:** Validate every route parameter, query string, and request body with Zod; reject unknown/oversized payloads.
+5. **Least-Privilege Endpoints Only:** Never expose unrestricted filesystem read/write routes, raw credential/token getters, or arbitrary shell execution endpoints over Express. All workspace paths still pass `workspace-guard.js`, and privileged desktop operations (native dialogs, `safeStorage`, window lifecycle) stay in Electron IPC.

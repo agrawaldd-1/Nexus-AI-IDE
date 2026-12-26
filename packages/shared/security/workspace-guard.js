@@ -176,3 +176,35 @@ export function assertOutsideWorkspace(storeDir, workspaceRoot) {
     );
   }
 }
+
+/**
+ * Create a disposable, explicitly approved test workspace strictly outside
+ * the repository, outside the shared system %TEMP% directory, and separate
+ * from the DPAPI credential store (%LOCALAPPDATA%\NexusAIIDE\poc-auth).
+ * @param {string} [namePrefix]
+ * @returns {string}
+ */
+export function createApprovedDisposableWorkspace(namePrefix = 'phase2-demo') {
+  const safePrefix = String(namePrefix).replace(/[^a-zA-Z0-9_-]/g, '-');
+  const baseRoot = process.env.LOCALAPPDATA
+    ? path.join(process.env.LOCALAPPDATA, 'NexusAIIDE', 'poc-workspaces')
+    : path.join(os.homedir(), '.nexus-poc-workspaces');
+  const workspaceDir = path.join(baseRoot, `${safePrefix}-${Date.now()}`);
+  fs.mkdirSync(workspaceDir, { recursive: true });
+  return canonicalizeWorkspaceRoot(workspaceDir);
+}
+
+/**
+ * Create a sibling journal/state directory separate from the workspace and poc-auth.
+ * @param {string} [namePrefix]
+ * @returns {string}
+ */
+export function createPocStateDir(namePrefix = 'phase2-journal') {
+  const safePrefix = String(namePrefix).replace(/[^a-zA-Z0-9_-]/g, '-');
+  const baseRoot = process.env.LOCALAPPDATA
+    ? path.join(process.env.LOCALAPPDATA, 'NexusAIIDE', 'poc-journals')
+    : path.join(os.homedir(), '.nexus-poc-journals');
+  const stateDir = path.join(baseRoot, `${safePrefix}-${Date.now()}`);
+  fs.mkdirSync(stateDir, { recursive: true });
+  return path.resolve(stateDir);
+}

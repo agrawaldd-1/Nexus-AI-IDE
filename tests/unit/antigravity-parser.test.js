@@ -112,6 +112,11 @@ describe('Antigravity ephemeral settings & argv builder', () => {
     expect(settings.allowNonWorkspaceAccess).toBe(false);
     expect(settings.toolPermission).toBe('proceed-in-sandbox');
     expect(settings.permissions.deny).toContain('command(regex:echo.*)');
+    if (process.env.LOCALAPPDATA) {
+      const expectedAuth = `${process.env.LOCALAPPDATA}\\NexusAIIDE\\poc-auth`;
+      expect(settings.permissions.deny).toContain(`read_file(${expectedAuth})`);
+      expect(settings.permissions.deny).toContain(`write_file(${expectedAuth})`);
+    }
     expect(() => buildEphemeralSettings({ agentMode: 'auto' })).toThrow(ProviderError);
   });
 

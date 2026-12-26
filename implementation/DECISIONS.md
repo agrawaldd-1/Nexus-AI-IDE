@@ -19,6 +19,7 @@ All Phase 0 decisions recorded on **2026-12-26**.
 - **Consequences:** Minimal, fast-to-validate Phase 1 adapter with clear upgrade path for desktop UX.
 
 ## ADR-003: Disable and Defer Gemini Secondary Reviewer for MVP (Phases 1–2)
+*(Extended by **ADR-010**: Google Gemini and Claude are now selectable primary Supervisors alongside ChatGPT, scheduled for later phases after Phases 1–2.)*
 - **Status:** Accepted
 - **Context:** Official migration docs confirm legacy `gemini-cli` has been succeeded by Antigravity CLI (`agy`). Personal Google AI Pro/Ultra plans do not include free standalone Gemini Developer API (`GEMINI_API_KEY`) access.
 - **Decision:** Mark Gemini reviewer **disabled/deferred** for Phases 1–2. MVP operates with ChatGPT (Supervisor/Reviewer) + Antigravity (Developer). In Phase 9, evaluate a separate read-only `agy` reviewer session (`--mode plan` + explicit write/command deny rules verified via negative test) or owner-approved API key billing.
@@ -45,3 +46,42 @@ All Phase 0 decisions recorded on **2026-12-26**.
 - **Decision:** Record as deferred blocker `B-006`. For SQLite (Phase 3/7), evaluate Node 26 built-in `node:sqlite` or prebuilt Electron-ABI packages first. Document MSVC Build Tools + Python installation as an owner prerequisite prior to Phase 10 (`node-pty`).
 - **Alternatives Considered:** Installing heavy C++ build tools now (unnecessary for Phase 0/1).
 - **Consequences:** Keeps Phase 1 lightweight and avoids surprise build failures later.
+
+
+## ADR-007: Pipe DPAPI Payloads and Browser URLs Strictly via `stdin`
+- **Date:** 2026-12-26 | **Status:** Accepted
+- **Context:** Passing OAuth URLs, `id_token_hint`, or base64 token blobs via PowerShell `argv` exposes them to process listings and risks `&`/quoting corruption.
+- **Decision:** Both `dpapi-store.js` and `openSystemBrowser()` invoke `powershell.exe -NoProfile -NonInteractive -Command` with `shell: false` and pass payloads strictly over `stdin` (reading DPAPI output over `stdout`).
+- **Consequences:** Zero secrets in `argv` or environment variables; no shell-escaping bugs.
+
+## ADR-008: Add Explicit `poc-auth` Deny Rules to Antigravity Ephemeral Settings
+- **Date:** 2026-12-26 | **Status:** Accepted
+- **Context:** Although Windows AppContainer blocks `run_command` writes outside workspace and `allowNonWorkspaceAccess: false` soft-denies non-`%TEMP%` `write_file`, Nexus's DPAPI credential store deserves explicit defense-in-depth protection.
+- **Decision:** `buildEphemeralSettings()` injects `read_file(<poc-auth>)` and `write_file(<poc-auth>)` into `permissions.deny` on every `agy.exe` invocation.
+- **Consequences:** Explicit policy barrier protecting ChatGPT token blobs from the coding agent runtime.
+
+## ADR-009: Treat `%TEMP%` as Writable by Antigravity `write_file`
+- **Date:** 2026-12-26 | **Status:** Accepted
+- **Context:** Live Phase 1 testing confirmed `agy`'s built-in `write_file` overwrote a canary inside `%TEMP%`, whereas both `write_file` and `run_command` were blocked on a non-`%TEMP%` sibling directory under `%LOCALAPPDATA%`.
+- **Decision:** Document `%TEMP%` as an allowed scratch boundary (matching official docs). Never place secrets, credentials, or production repositories inside `%TEMP%`, and run outside-workspace negative security tests against non-`%TEMP%` paths.
+- **Consequences:** Accurate threat model and reliable Phase 2/12 security tests.
+
+
+## ADR-010: Multi-Provider Selectable Supervisor (ChatGPT, Gemini, Claude) with Fixed Antigravity Developer Agent
+- **Date:** 2026-12-26 | **Status:** Accepted
+- **Context:** The owner finalized the agent architecture so **ChatGPT** is no longer permanently assumed to be the sole primary Supervisor. Users must be able to select **ChatGPT**, **Google Gemini**, or **Claude** as the single active primary Supervisor while **Google Antigravity** remains the fixed Developer Agent.
+- **Decision:**
+  1. Support three selectable Supervisors (**ChatGPT**, **Google Gemini**, **Claude**) — exactly **one active** per project at a time — handling discussion, requirements, architecture, planning, task/prompt generation, workspace analysis, review of Antigravity's code and tests, correction prompts, gate approval, and next-task assignment.
+  2. Keep **Google Antigravity** as the **fixed Developer Agent** across all Supervisor choices.
+  3. Permit Supervisor switching only at **safe task boundaries** (never mid-write), preserving requirements, approved architecture, completed phases, current task status, technical decisions, and implementation/review reports via shared project memory, with separate per-provider auth and conversation sessions, never starting duplicate implementation tasks.
+  4. Enforce official-only integrations: ChatGPT (SIWC + eligible plan usage), Gemini (official authorized integration or permitted runtime), Claude (official Anthropic API or permitted unmodified Claude Code), Antigravity (unmodified CLI or ACP). No credential extraction, undocumented OAuth reuse, limit bypass, or automatic paid API billing. Unvalidated providers appear **unavailable / requiring configuration**.
+  5. Keep Phase 1 focused strictly on ChatGPT + Antigravity (already completed & live-verified) and Phase 2 on their autonomous dual-agent communication. Schedule Gemini (Phase 9) and Claude (Phase 13) adapters later. Phase 1's `ProviderAdapter v1` contract already supports all three Supervisors without breaking changes.
+- **Consequences:** Future-proof, vendor-neutral supervision layer; zero churn to Phase 1 code or completed verification gates.
+
+
+## ADR-011: Hybrid Electron IPC + Loopback Express.js Backend (Scheduled for Phase 3)
+- **Date:** 2026-12-26 | **Status:** Accepted
+- **Context:** The owner finalized the full technology stack to include **Express.js** alongside Electron.js, React.js, Tailwind CSS, Node.js, SQLite, Socket.IO/SSE, Monaco Editor, Xterm.js, and JavaScript.
+- **Decision:** Adopt a hybrid backend starting in **Phase 3**: Express.js provides modular local REST APIs + SSE/Socket.IO event streaming, while Electron IPC handles privileged desktop operations (native dialogs, `safeStorage`, window/app lifecycle). Bind Express strictly to `127.0.0.1` with per-launch local authorization, strict Origin/Host checks, Zod validation, and zero unrestricted filesystem/credential/terminal routes. Keep **Phase 2** focused on the transport-independent orchestration engine under `packages/core/`.
+- **Alternatives Considered:** IPC-only backend (diverges from finalized Express.js stack); exposing Express on all interfaces or without auth (rejected for severe local-machine security risk).
+- **Consequences:** Clean API boundaries, testable headless orchestration in Phase 2, and easy reuse by both Electron IPC and Express routes in Phase 3.

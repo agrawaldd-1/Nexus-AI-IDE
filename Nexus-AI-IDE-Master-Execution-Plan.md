@@ -1,8 +1,8 @@
 # Nexus AI IDE — Master Execution Plan
 
-**Version:** 1.0 | **Date:** 26 December 2026 | **Owner:** Darshan Agrawal  
+**Version:** 1.2 | **Date:** 26 December 2026 | **Owner:** Darshan Agrawal  
 **Target:** Windows-first, local-first desktop IDE for subscription-powered multi-agent software development  
-**Status:** Proposed architecture; account authorization, provider capabilities and local execution are not yet tested.
+**Status:** Architecture finalized (v1.2): selectable primary Supervisor (**ChatGPT**, **Google Gemini**, or **Claude** — one active at a time), fixed Developer Agent (**Google Antigravity**), and hybrid **Electron IPC + loopback Express.js** backend (scheduled Phase 3; Phase 2 remains transport-independent). Phase 1 live-verified ChatGPT and Antigravity integration.
 
 ## 0. Direct instructions to the implementing coding agent
 
@@ -26,25 +26,27 @@ Replace this manual workflow:
 
 With this autonomous workflow:
 
-1. User discusses a project inside Nexus AI IDE with ChatGPT or an approved Gemini agent.
-2. Supervisor creates requirements, architecture, milestones, task dependencies, and acceptance criteria.
+1. User discusses a project inside Nexus AI IDE with the selected Supervisor (**ChatGPT**, **Google Gemini**, or **Claude** — one active at a time).
+2. Selected Supervisor creates requirements, architecture, milestones, task dependencies, and acceptance criteria.
 3. User approves the overall plan, selects a workspace, configures permitted operations and resource limits.
-4. Orchestrator assigns a bounded implementation task to the real Antigravity coding agent.
+4. Orchestrator assigns a bounded implementation task to the fixed Developer Agent (**Google Antigravity**).
 5. Antigravity implements locally, emits execution events and a completion report.
 6. Nexus gathers actual changed files, local Git diff, tool results and verified test evidence.
-7. ChatGPT and optionally a Gemini reviewer inspect relevant local evidence without a GitHub push.
-8. Reviewer either accepts the task, issues a concrete correction request, or reports a blocker.
+7. The selected Supervisor (and optionally an independent secondary reviewer in later phases) inspects relevant local evidence without a GitHub push.
+8. Supervisor either accepts the task, issues a concrete correction prompt, or reports a blocker.
 9. Orchestrator sends the correction to Antigravity automatically, within retry and cost limits.
-10. After verified gates pass, mark the phase complete and dispatch the next approved task.
+10. After verified gates pass, mark the phase complete and automatically generate/assign the next approved task.
 11. Repeat until the approved scope is complete, canceled, paused, blocked, or requires human approval.
+
+Canonical automated workflow: `User → Selected Supervisor → Antigravity → Local implementation → Supervisor review → Corrections or verification → Next task`.
 
 The user is the project owner, not a manual message relay. Show live task activity, concise agent messages, decisions, evidence, and approvals; do not present hidden model reasoning.
 
 ## 1. Provider integration and subscription requirements
 
-### 1.1 ChatGPT (primary discussion and supervisor)
+### 1.1 ChatGPT (selectable Supervisor)
 
-Use official Sign in with ChatGPT for eligible open-source / locally hosted applications with authorized ChatGPT plan usage. Verify that this app/account/client qualifies, not just that identity sign-in is available. Identity alone is insufficient for inference. Follow the official open-source guide and current authorization/request contract exactly; implement a provider-compliant public-client registration, persistent client/host identity as required, OAuth/OIDC with PKCE and state, consent, token renewal/revocation, and eligible Responses API requests.
+Use official Sign in with ChatGPT for eligible open-source / locally hosted applications with authorized ChatGPT plan usage. ChatGPT is the **first validated** selectable Supervisor (Phases 1–2), not permanently fixed as the sole Supervisor. Verify that this app/account/client qualifies, not just that identity sign-in is available. Identity alone is insufficient for inference. Follow the official open-source guide and current authorization/request contract exactly; implement a provider-compliant public-client registration, persistent client/host identity as required, OAuth/OIDC with PKCE and state, consent, token renewal/revocation, and eligible Responses API requests.
 
 Use the system browser for sign-in. Bind any documented loopback callback securely and validate the callback state; never embed provider password collection. Store tokens only in OS-protected encrypted storage, accessible solely to the privileged main process. Do not store tokens in SQLite, renderer, git history, logs, chat, or project files. Expose safe account status, connect, disconnect and reauthenticate. Model availability must come from supported provider capability discovery or documented configuration.
 
@@ -56,7 +58,7 @@ Official references:
 - https://developers.openai.com/siwc/token-sharing-open-source
 - https://developers.openai.com/cookbook/articles/sign-in-with-chatgpt
 
-### 1.2 Google Antigravity (implementation agent)
+### 1.2 Google Antigravity (fixed Developer Agent)
 
 Use only the unmodified official Antigravity CLI or ACP. Detect a user-installed executable and version; guide the user to the official installation and account login if missing. Keep Google authentication inside the provider's runtime. Do not read Google token files or export credentials.
 
@@ -79,13 +81,21 @@ Official references:
 - https://antigravity.google/docs/faq/
 - https://antigravity.google/docs/features/
 
-### 1.3 Gemini (alternative supervisor/reviewer)
+### 1.3 Google Gemini (selectable Supervisor)
 
-Gemini is a preferred secondary AI, but verify subscription entitlements separately. Implement a configurable independent reviewer using either a supported Gemini-backed Antigravity custom agent/session performing an actual bounded review task, or a separately documented Gemini integration for which the user has authorized access. Never repurpose Antigravity as a raw inference backend. Some standalone third-party Gemini access can require a specific plan or participating app. Do not assume a Google AI Pro subscription gives arbitrary Gemini API access.
+Google Gemini is one of the three selectable primary Supervisors alongside ChatGPT and Claude. Verify subscription entitlements and permitted runtimes separately before enabling it. Integrate only via an official authorized Gemini integration or a permitted agent runtime for which the user has authorized access (never repurpose Antigravity as a raw inference backend, and never assume a Google AI Pro subscription grants arbitrary Gemini API access).
 
-Treat ChatGPT as the primary supervisor initially. If Gemini access is unavailable or separate reviewer mode cannot enforce read-only operations, mark it disabled and clearly record the blocker. MVP must work with ChatGPT supervisor/reviewer + Antigravity developer. Gemini is optional initially, and may become an independent review gate after validation. Claude or other providers are future optional adapters only.
+Schedule the Gemini Supervisor adapter for a later phase after the core ChatGPT + Antigravity workflow (Phases 1–2) is verified. Until its adapter and read-only review enforcement are validated, Gemini must appear in the UI as **unavailable** or **requiring configuration**.
 
-### 1.4 Unified provider adapter contract
+### 1.4 Claude (selectable Supervisor)
+
+Claude is one of the three selectable primary Supervisors alongside ChatGPT and Google Gemini. Integrate only through the **official Anthropic API** or a **permitted, unmodified Claude Code integration**. Never extract credentials, reuse undocumented OAuth tokens, bypass subscription limits, or automatically enable paid API billing.
+
+Schedule the Claude Supervisor adapter for a later phase after the core ChatGPT + Antigravity workflow (Phases 1–2) is verified. Until validated and explicitly authorized by the owner, Claude must appear in the UI as **unavailable** or **requiring configuration**.
+
+### 1.5 Unified provider adapter contract
+
+Design the versioned adapter contract so all three selectable Supervisors (ChatGPT, Gemini, Claude) and the fixed Developer Agent (Antigravity) plug in cleanly without major architectural changes later. Providers whose integration has not been validated must report `unavailable` (or requiring configuration) in the UI.
 
 Define a versioned interface (JavaScript with JSDoc and runtime schema checks):
 
@@ -105,14 +115,21 @@ Providers must not import UI modules or read cross-project state. Never invent u
 ## 2. Architecture
 
 ```
-Electron renderer (React + Vite + Tailwind + Monaco)
-  | narrow, validated IPC via contextBridge
-Electron main / privileged core
+Electron renderer (React + Vite + Tailwind + Monaco + Xterm.js)
+  |-- narrow, validated Electron IPC via contextBridge
+  |     (privileged desktop ops: native dialogs, safeStorage, window/app lifecycle)
+  |-- local loopback Express.js REST API + SSE / Socket.IO stream (127.0.0.1 only)
+  |     (per-launch auth token, strict Origin/Host check, Zod validation; Phase 3+)
+  v
+Transport-independent Node.js core (packages/core + packages/providers)
   |-- WorkspaceService + ContextService + FileWatcher
   |-- ProviderManager
-  |   |-- ChatGPTAdapter
-  |   |-- AntigravityAdapter
-  |   |-- optional GeminiReviewerAdapter
+  |   |-- Selectable Supervisor (1 active at a time)
+  |   |   |-- ChatGPTAdapter          (Phase 1-2 validated first)
+  |   |   |-- GeminiAdapter           (scheduled later phase)
+  |   |   |-- ClaudeAdapter           (scheduled later phase)
+  |   |-- Fixed Developer Agent
+  |   |   |-- AntigravityAdapter      (official CLI / ACP)
   |-- AgentOrchestrator + TaskStateMachine
   |-- ApprovalService + PolicyEngine
   |-- ProcessManager + TerminalService
@@ -130,7 +147,9 @@ Keep project source local by default; relevant approved snippets and evidence ar
 
 ## 3. Technology stack and proposed repository layout
 
-Use Electron, React, Vite, Tailwind CSS, JavaScript, Monaco Editor, Zustand, Node.js, SQLite (select a maintained library compatible with Electron's packaged native ABI), Chokidar, xterm.js, node-pty (verify native build and Windows support), simple-git or documented Git subprocesses, a runtime schema validator such as Zod, Vitest, Playwright/Electron testing, Electron Builder. Select supported versions and lock dependencies after environment discovery. No cloud server, MongoDB, Python, Redis, or Express is required for V1. A custom state machine is preferred over adding a large agent framework before evidence of need.
+Finalized technology stack (JavaScript, not TypeScript): **Electron.js**, **React.js**, **Tailwind CSS**, **Node.js**, **Express.js**, **SQLite** (select a maintained library compatible with Electron's packaged native ABI), **Socket.IO or Server-Sent Events (SSE)**, **Monaco Editor**, **Xterm.js**, and **JavaScript**. Supporting tools: Vite, Zustand, Chokidar, node-pty (verify native build and Windows support), simple-git or documented Git subprocesses, Zod, Vitest, Playwright/Electron testing, Electron Builder.
+
+Use a **hybrid backend architecture** starting in **Phase 3**: Express.js provides modular local REST APIs (with SSE or Socket.IO for live event streaming), while Electron IPC handles privileged desktop-specific operations (native file dialogs, `safeStorage` credential access, window/app lifecycle). Any local Express server must bind strictly to loopback (`127.0.0.1`), enforce per-launch local authorization, validate every request body/param, prevent unauthorized cross-origin access, and **never** expose unrestricted filesystem access, credentials, or arbitrary terminal execution. Keep **Phase 2** focused on the reusable, transport-independent orchestration engine under `packages/core`. No cloud server, MongoDB, Python, or Redis is required for V1. A custom state machine is preferred over adding a large agent framework before evidence of need.
 
 ```
 nexus-ai-ide/
@@ -169,6 +188,7 @@ nexus-ai-ide/
       chatgpt/
       antigravity/
       gemini/
+      claude/
       mock/
     shared/
       schemas/
@@ -204,7 +224,8 @@ Design an original, clean, professional IDE, with a dark theme by default, acces
 
 - Welcome/onboarding: open existing folder, create project, recent projects, connect provider accounts, validate prerequisites.
 - Main workspace: resizable project explorer, tabs and Monaco editor, search, syntax highlighting, changes/diff view, status bar.
-- Agent chat: choose supervisor or supported discussion provider, streaming messages, project-scoped history, stop response, explicit context attachments, reference selected files. Discuss mode never modifies files.
+- Supervisor selection UI: allow selecting exactly one active primary Supervisor (**ChatGPT**, **Gemini**, or **Claude**) while displaying **Google Antigravity** as the fixed Developer Agent. Show each provider's connection status, available models, capabilities, and applicable usage information; display unvalidated providers clearly as unavailable or requiring configuration.
+- Agent chat: communicate with the selected Supervisor, streaming messages, project-scoped history, stop response, explicit context attachments, reference selected files. Discuss mode never modifies files.
 - Agent collaboration: live task assignments, completion reports, review issues, actual changed files, test evidence, blockers, retries, and timestamps. No fake statuses or hidden reasoning.
 - Plan board: requirements, phases, task dependencies, acceptance criteria, plan revision, per-task progress; editable via owner approval.
 - Automation center: start, pause, resume, stop, approve, reject, retry, or return to manual mode. Clearly show queued/running/blocked/verified state and current workspace.
@@ -230,14 +251,44 @@ Never enable AUTONOMOUS by default. Do not allow any mode to bypass provider pol
 
 ## 6. Agent roles and orchestration
 
-### Supervisor (ChatGPT primary)
-Makes structured project plans, tasks, acceptance criteria, review requests, and correction instructions. Read-only access to allowed evidence; never edits project files or executes arbitrary shell commands by default. It must not declare success without verified evidence. It may propose scope changes, which require owner approval.
+### Selectable Supervisor (ChatGPT, Google Gemini, or Claude — one active at a time)
+Only one primary Supervisor is active at a time. The selected Supervisor handles:
+- Project discussion and requirements gathering.
+- System architecture and technical decisions.
+- Phase-wise development planning.
+- Task and implementation prompt generation.
+- Analyzing the local project workspace (read-only access to allowed evidence; never edits project files or runs arbitrary shell commands by default).
+- Reviewing Antigravity's implementation against actual local diffs and evidence.
+- Identifying bugs and missing requirements.
+- Generating concrete correction prompts.
+- Reviewing deterministic test results (cannot declare success without verified evidence).
+- Approving completed tasks according to verification gates.
+- Automatically generating and assigning the next development task within approved scope (scope changes require owner approval).
 
-### Developer (Antigravity)
-Receives one bounded task at a time, designated workspace, allowed paths, constraints, and completion criteria. Creates/edits code, runs explicitly allowed checks, and returns evidence and blockers. Uses its official harness and approval mechanisms. It cannot declare its own review pass.
+### Developer (Google Antigravity — fixed Developer Agent)
+Google Antigravity remains the fixed Developer Agent across all Supervisor choices. It handles:
+- Receiving bounded implementation instructions from the selected Supervisor.
+- Creating project structures, files, and folders within the approved workspace.
+- Writing and modifying code.
+- Installing approved dependencies.
+- Running approved terminal commands via its official harness and sandbox/approval mechanisms.
+- Debugging and fixing errors.
+- Executing tests.
+- Generating implementation reports.
+- Returning actual execution results, diffs, and blockers to the Supervisor. It cannot declare its own review pass.
 
-### Reviewer (ChatGPT or validated Gemini)
-Independently evaluates actual code diff and evidence against the approved task criteria; distinguishes errors and suggestions. Defaults to read-only. Returns structured findings with file paths, severity, reproducibility and correction instructions. No direct changes. A second reviewer can be helpful for critical changes but is not required for every trivial task.
+### Reviewer
+By default, the **currently selected Supervisor** performs the structured review of Antigravity's actual code diff and evidence against task criteria (distinguishing errors from suggestions, read-only, structured findings with severity/path/fix). A second independent reviewer may be optionally enabled in later phases once additional providers are validated.
+
+### Supervisor switching (safe task boundaries only)
+Users may switch between **ChatGPT**, **Gemini**, and **Claude** only at safe task boundaries (never mid-write during active Antigravity implementation). On every switch:
+- Preserve project requirements and approved architecture.
+- Preserve completed phases and current task status.
+- Preserve previous technical decisions.
+- Preserve relevant implementation and review reports.
+- Restore required context into the newly selected Supervisor via shared project memory.
+- Maintain separate provider-specific authentication and project-scoped conversation sessions.
+- Never start duplicate implementation tasks.
 
 ### Verification service
 Deterministic checks are authoritative for executed tests: collect actual command, exit code, test summary, output and artifact metadata. Failed, timed-out or missing required tests cannot be represented as passing. If the agent only states tests passed, that is an unverified claim until independently checked. Do not equate a passing test suite to complete correctness.
@@ -318,19 +369,19 @@ Every phase has a verifiable exit gate. Stop when a gate fails; document the exa
 | Phase | Deliverables | Exit gate |
 |---|---|---|
 | 0 — Discovery and specification | Inspect repo, OS, Node, Git, available Antigravity CLI and official docs; verify ChatGPT OAuth eligibility route, Google plan/runtime, sandbox/ACP capabilities; prepare decision and threat model | Current integration evidence, documented prerequisites, no secret collection, clear go/no-go and optional Gemini status |
-| 1 — Subscription POC | Small Node.js CLI/harness; official ChatGPT plan API sign-in and simple prompt roundtrip; Antigravity official login and one bounded local workspace task; live streamed response; explicit no paid fallback | Actual owner login, eligible inference and real file generation proven; provider/task IDs redacted; workspace restriction and quota behavior documented; no mock claims |
-| 2 — End-to-end dual-agent POC | Supervisor proposes JSON task, developer writes test fixture in disposable workspace, local diff, supervisor reviews, correction round and next task; persisted run journal; cancel | At least 2 sequential tasks complete with no manual prompt transfer/GitHub push; actual tests pass; injected review failure triggers bounded correction; stop works |
-| 3 — Desktop foundation | Electron/Vite/React/Tailwind scaffolding, original layout, secure preload/IPC, settings, mock mode | Launch on Windows target (or record unresolved Windows validation), security defaults tested; no direct renderer fs/token access |
+| 1 — Subscription POC | Small Node.js CLI/harness; validate ChatGPT SIWC sign-in + streaming inference and Antigravity official login + one bounded local task; explicit no paid fallback | Actual owner login, eligible inference and real file generation proven; provider/task IDs redacted; workspace restriction and quota behavior documented; no mock claims |
+| 2 — End-to-end dual-agent POC | ChatGPT (first validated Supervisor) proposes JSON task, Antigravity writes test fixture in disposable workspace, local diff, review, correction round and next task; persisted run journal; cancel | At least 2 sequential tasks complete with no manual prompt transfer/GitHub push; actual tests pass; injected review failure triggers bounded correction; stop works |
+| 3 — Desktop & Express.js foundation | Electron/Vite/React/Tailwind shell, original layout, secure preload/IPC, loopback-only Express.js REST API + SSE/Socket.IO stream (local auth token, strict CORS/Origin check, Zod validation), settings, mock mode | Launch on Windows target, IPC security defaults and Express loopback/auth/CORS tests pass; no direct renderer fs/token access or unrestricted Express endpoints |
 | 4 — Workspace/editor | Open folder, recent projects, explorer, lazy tree, Monaco tabs, save, unsaved warning, file watcher, diff | Files accurately load/save, external changes detected, path escapes rejected; protect user edits |
-| 5 — Provider connections and chat | ChatGPT OAuth account UI and streaming chat, Antigravity connect/detect, optional Gemini capability display, project conversations, disconnect | Verified live roundtrip from desktop with plan approval and valid auth; mock/offline UI clearly labeled |
+| 5 — Provider connections, Supervisor selector and chat | Supervisor selector UI (ChatGPT, Gemini, Claude; one active; unvalidated providers marked unavailable), fixed Antigravity Developer display, ChatGPT OAuth UI + streaming chat, Antigravity connect/detect, project conversations, disconnect | Verified live roundtrip from desktop with plan approval and valid auth; status, models, capabilities, usage shown truthfully; mock/unavailable UI clearly labeled |
 | 6 — Provider tool and event bridge | Workspace context tools, official Antigravity adapter, streamed events, task-specific sessions, permission integration, cancellation | Real bounded task with event stream, actual local diff and canceled-task recovery; unsupported operations disabled |
 | 7 — Plan and shared memory | Plan schemas, task graph, SQLite migrations, requirements and project state exports, agent context | Plan persists/reloads, schema rejects malformed tasks, dependencies checked, task scope change requires approval |
 | 8 — Autonomous orchestration | State machine, durable queue, inter-agent messaging, retry/timeout, manual and semi-autonomous modes | Verified plan with two tasks executes automatically, failure/retry and stop paths pass; only one writer |
-| 9 — Independent review/testing | Actual file analysis, structured reviews, deterministic tests, correction workflow, Gemini reviewer if authorized | Required checks independently verified, failed check blocks advancement, review evidence linked to changed files |
+| 9 — Independent review/testing and Gemini adapter | Actual file analysis, structured reviews, deterministic tests, correction workflow, Gemini selectable Supervisor/reviewer adapter if officially authorized | Required checks independently verified, failed check blocks advancement, review evidence linked to changed files; Gemini validated or kept unavailable |
 | 10 — Terminal, local Git and checkpoints | Terminal UI, process manager, Git/diff/status, safe local checkpoints, restore preview | User-confirmed restore preserves unrelated changes; cancellation and dirty-worktree cases pass |
 | 11 — Full automation controls | Autonomous mode opt-in, budgets/turn counts, approval gates, agent manager, phase progress, pause/resume, recovery | Complete multi-phase project without manual copying; approval gate cannot be bypassed; restart does not duplicate writes |
 | 12 — Security and reliability hardening | Threat model, malicious fixtures, IPC audit, workspace and auth isolation, secret redaction, log bounds | Negative tests pass; documented limitations; no unresolved critical security issues |
-| 13 — Advanced IDE features | Search, symbols/LSP if justified, local browser preview/testing, optional ACP improvement, selectable models, optional GitHub backup, optional MCP extensions | Separate feature acceptance tests; no auto push, external writes or unchecked permissions |
+| 13 — Advanced IDE features and Claude adapter | Search, symbols/LSP if justified, local browser preview/testing, optional ACP improvement, selectable models, Claude selectable Supervisor adapter (official Anthropic API or permitted unmodified Claude Code), optional GitHub backup, optional MCP extensions | Separate feature acceptance tests; safe-boundary Supervisor switching verified across enabled providers; no auto push, external writes or unchecked permissions |
 | 14 — Release | Windows packaging, version pinning, setup guide, troubleshooting, installer testing, accessibility and performance fixes | Installer works on clean Windows test environment, real integration path documented, tests/report complete |
 
 Phase 0/1 are the first work package. No desktop build before subscription integration is proven or the owner explicitly approves a different scope. Phase 2 proves the core product, Phase 3-11 builds the usable MVP/advanced workflow, Phase 12-14 hardens and releases it. Real account smoke tests require the owner's computer and consent; an isolated development environment may be unable to complete them.

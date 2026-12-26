@@ -1,6 +1,6 @@
 # Nexus AI IDE — Architecture
 
-**Version:** 0.1 (Phase 0 Baseline) | **Date:** 2026-12-26  
+**Version:** 0.3 (Selectable Supervisor + Hybrid Express.js Backend) | **Date:** 2026-12-26  
 **Language:** JavaScript (ESM) with JSDoc + Runtime Schema Validation (Zod)
 
 ---
@@ -8,16 +8,22 @@
 ## 1. High-Level Target System Architecture (Phase 3+)
 
 ```text
-Electron Renderer (React + Vite + Tailwind + Monaco Editor + xterm.js)
-  │  (contextIsolation=true, sandbox=true, nodeIntegration=false, strict CSP)
-  ▼  narrow, validated IPC via contextBridge (named ops + workspaceId + bounded payloads)
-Electron Main Process / Privileged Core
+Electron Renderer (React.js + Vite + Tailwind CSS + Monaco Editor + Xterm.js)
+  ├── narrow, validated Electron IPC via contextBridge
+  │     (privileged desktop ops: native dialogs, safeStorage, window/app lifecycle)
+  └── local loopback Express.js REST API + SSE / Socket.IO (127.0.0.1 only — Phase 3+)
+        (per-launch auth token, strict Origin/Host check, Zod validation; no raw fs/shell/tokens)
+  ▼
+Transport-Independent Node.js Core (packages/core + packages/providers)
   ├── WorkspaceService + ContextService + FileWatcher (Chokidar)
   ├── ProviderManager
-  │   ├── ChatGPTAdapter          (SIWC OAuth + PKCE + /v1/responses SSE)
-  │   ├── AntigravityAdapter      (official agy.exe headless / ACP in Phase 6+)
-  │   ├── GeminiReviewerAdapter   (optional / disabled until Phase 9 validation)
-  │   └── MockProviderAdapters    (deterministic unit/CI tests)
+  │   ├── Selectable Supervisor (1 active at a time)
+  │   │   ├── ChatGPTAdapter          (SIWC OAuth + PKCE + /v1/responses SSE — validated Phase 1)
+  │   │   ├── GeminiAdapter           (scheduled later phase; unavailable until validated)
+  │   │   └── ClaudeAdapter           (scheduled later phase; unavailable until validated)
+  │   ├── Fixed Developer Agent
+  │   │   └── AntigravityAdapter      (official agy.exe headless / ACP Phase 6+)
+  │   └── MockProviderAdapters        (deterministic unit/CI tests)
   ├── AgentOrchestrator + TaskStateMachine  (non-LLM control plane)
   ├── ApprovalService + PolicyEngine
   ├── ProcessManager + TerminalService      (node-pty in Phase 10+)
@@ -36,7 +42,16 @@ Approved Local Workspace(s)
 
 ## 2. Unified Provider Adapter Contract (v1)
 
-Every provider adapter (`chatgpt`, `antigravity`, `gemini`, `mock`) implements this JavaScript contract with JSDoc types and Zod runtime validation. Adapters must never import UI modules or read cross-project state.
+Every provider adapter (`chatgpt`, `gemini`, `claude`, `antigravity`, `mock`) implements this JavaScript contract with JSDoc types and Zod runtime validation. Phase 1's `packages/shared/contracts/provider-adapter.js` (`ProviderAdapter v1`) already supports all three selectable Supervisors and the fixed Developer Agent without breaking changes. Adapters must never import UI modules or read cross-project state.
+
+### Selectable Supervisor & Safe-Boundary Switching
+
+- **Single active Supervisor invariant:** Exactly one primary Supervisor (`activeSupervisorProvider` in SQLite, values: `'chatgpt' | 'gemini' | 'claude'`) is active per project at a time. `google antigravity` (`'antigravity'`) remains the fixed Developer Agent.
+- **UI readiness rule:** Any Supervisor provider whose integration is not yet validated reports `unavailable` (or requiring configuration) in the UI rather than simulating availability.
+- **Safe switching boundaries:** Switching Supervisors is permitted only in non-writing states: `DRAFT`, `PLAN_PROPOSED`, `AWAITING_PLAN_APPROVAL`, `READY`, `PAUSED`, `PHASE_GATE`, or `PROJECT_COMPLETE`. Switching is blocked during `PRECHECK`, `IMPLEMENTING`, `EVIDENCE_CAPTURE`, or `VERIFYING` to prevent duplicate implementation tasks or split state.
+- **Context preservation on switch:** The Orchestrator reconstructs a bounded context bundle for the newly selected Supervisor from shared project memory (`REQUIREMENTS.md`, `ARCHITECTURE.md`, `PROJECT_PLAN.md`, `PROJECT_STATUS.json`, `CURRENT_TASK.json`, `DECISIONS.md`, `REVIEW_REPORT.md`, `TEST_REPORT.md`, and current safe `git diff`).
+- **Session & auth isolation:** Each provider maintains separate encrypted credentials and separate project-scoped conversation session IDs. No conversation state or token is shared across providers.
+- **Phase schedule:** Phase 1–2 validate ChatGPT (first selectable Supervisor) + Antigravity (fixed Developer). `packages/providers/gemini/` and `packages/providers/claude/` are deferred to later phases (Phases 9 and 13) without modifying the Phase 1 adapter contract.
 
 ### Methods
 - `capabilities()` — returns `{ roles, streaming, structuredOutputs, readOnlyMode, cancellation, quotaMetadata, approvalSupport }`.
@@ -130,7 +145,8 @@ tests/
 
 ## 5. Technology Stack & Windows Native-Addon Strategy (Phase 3+)
 
-- **UI / Desktop:** Electron, React, Vite, Tailwind CSS, Monaco Editor, Zustand, Chokidar, xterm.js, Vitest, Playwright/Electron, Electron Builder.
+- **Finalized Technology Stack:** Electron.js, React.js, Tailwind CSS, Node.js, **Express.js** (scheduled Phase 3), **SQLite**, **Socket.IO or Server-Sent Events (SSE)**, Monaco Editor, Xterm.js, JavaScript (plus Vite, Zustand, Chokidar, Zod, Vitest, Playwright/Electron, Electron Builder).
+- **Hybrid Backend Separation (Phase 3+):** Express.js serves modular REST APIs + live event streaming (SSE/Socket.IO) strictly bound to `127.0.0.1` with per-launch authorization and strict origin/CORS checks. Electron IPC handles privileged desktop operations (native dialogs, `safeStorage`, window/app lifecycle). Neither exposes unrestricted filesystem, credential, or terminal endpoints. Phase 2 keeps `packages/core/` completely transport-independent so both IPC and Express call the same orchestrator and verification services.
 - **SQLite Strategy (mitigates missing MSVC Build Tools / Python):**
   - Evaluate Node 26's built-in `node:sqlite` (zero native build) vs maintained prebuilt Electron-ABI-compatible SQLite package during Phase 3/7 setup before adding `node-gyp` dependencies.
 - **Terminal PTY Strategy (Phase 10):**

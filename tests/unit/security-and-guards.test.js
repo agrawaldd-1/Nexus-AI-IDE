@@ -36,6 +36,24 @@ describe('Sensitive-data redaction', () => {
     expect(out.nested.cookie).toBe('[REDACTED]');
     expect(out.nested.note).toBe('safe text for [REDACTED_EMAIL]');
   });
+
+  it('preserves safe diagnostic error.code while still redacting OAuth authorization codes (B-008)', () => {
+    const out = redactObject({
+      error: {
+        code: 'soft_denied',
+        message: 'callback had ?code=oauthSecret999&state=abc',
+      },
+      authorization_code: 'authCodeSecret123',
+      oauth_code: 'oauthCode456',
+      auth_code: 'authCode789',
+    });
+    expect(out.error.code).toBe('soft_denied');
+    expect(out.error.message).not.toContain('oauthSecret999');
+    expect(out.error.message).toContain('?code=[REDACTED]');
+    expect(out.authorization_code).toBe('[REDACTED]');
+    expect(out.oauth_code).toBe('[REDACTED]');
+    expect(out.auth_code).toBe('[REDACTED]');
+  });
 });
 
 describe('Workspace boundary guard', () => {

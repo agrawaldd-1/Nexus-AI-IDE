@@ -1,20 +1,22 @@
 # Nexus AI IDE — Master Plan Index
 
 **Canonical Specification:** [Nexus-AI-IDE-Master-Execution-Plan.md](../Nexus-AI-IDE-Master-Execution-Plan.md)  
-**Version:** 1.0 | **Date:** 26 December 2026 | **Owner:** Darshan Agrawal  
+**Version:** 1.2 | **Date:** 26 December 2026 | **Owner:** Darshan Agrawal  
 **Target:** Windows-first, local-first desktop IDE for subscription-powered multi-agent software development  
-**Current Status:** Phase 0 completed; awaiting owner approval for Git initialization and Phase 1 POC.
+**Current Status:** Phase 2 in progress on `feature/phase-2-autonomous-orchestration` (from reconciled baseline `f568489`). Architecture v1.2 includes hybrid Electron IPC + loopback Express.js backend scheduled for Phase 3.
 
 > [!NOTE]
 > This file is a concise pointer and roadmap tracker. The complete, authoritative specification remains in the root [Nexus-AI-IDE-Master-Execution-Plan.md](../Nexus-AI-IDE-Master-Execution-Plan.md) to avoid content drift.
 
 ## Project Objective
 
-Replace manual prompt transfers and GitHub-push review loops between ChatGPT and Google Antigravity with a local-first desktop IDE where:
+Replace manual prompt transfers and GitHub-push review loops with a local-first desktop IDE implementing:
 
-1. **ChatGPT** (via official Sign in with ChatGPT plan usage) acts as primary discussion partner, supervisor, planner, and reviewer with read-only workspace evidence access.
-2. **Google Antigravity** (via unmodified official `agy` CLI / ACP) acts as the bounded coding and implementation agent inside approved local workspaces.
-3. **Gemini** serves as an optional secondary independent reviewer only where authorized and verified (currently disabled/deferred for Phase 1–2 MVP).
+`User → Selected Supervisor → Antigravity → Local implementation → Supervisor review → Corrections or verification → Next task`
+
+1. **Selectable Primary Supervisor (one active at a time):** User chooses **ChatGPT**, **Google Gemini**, or **Claude** to handle discussion, requirements, architecture, planning, task/prompt generation, workspace analysis, implementation/test review, corrections, gate approval, and next-task assignment. Users may switch Supervisors at safe task boundaries while preserving shared project memory and separate per-provider auth/sessions.
+2. **Fixed Developer Agent (Google Antigravity):** Unmodified official `agy` CLI / ACP receives bounded tasks, builds project structures, writes/modifies code, installs approved dependencies, runs approved commands, debugs/fixes errors, runs tests, and returns actual execution reports and diffs.
+3. **Provider Readiness:** ChatGPT is the **first validated** Supervisor (Phases 1–2). Google Gemini and Claude Supervisor adapters are scheduled for later phases and remain marked **unavailable / requiring configuration** until validated through official methods.
 4. A deterministic, non-LLM **Orchestrator** owns task state transitions, policy enforcement, retries, budgets, local verification, and approvals—without manual prompt copying or GitHub pushes.
 
 ## Non-Negotiable Constraints
@@ -31,19 +33,19 @@ Replace manual prompt transfers and GitHub-push review loops between ChatGPT and
 | Phase | Name | Primary Exit Gate | Status |
 |---|---|---|---|
 | **0** | Discovery and specification | Current integration evidence, prerequisites, threat model, go/no-go verdict, Gemini status | **Completed** (2026-12-26) |
-| **1** | Subscription POC | Pure Node.js harness proving real ChatGPT SIWC sign-in/inference + Antigravity bounded local task, no paid fallback | **Proposed / Awaiting Approval** |
-| **2** | End-to-end dual-agent POC | 2 sequential tasks with local diff, review, bounded correction loop, cancel, no manual relay | Not Started |
-| **3** | Desktop foundation | Electron + Vite + React + Tailwind shell, secure preload/IPC, settings, mock mode | Not Started |
+| **1** | Subscription POC | Pure Node.js harness proving real ChatGPT SIWC sign-in/inference + Antigravity bounded local task, no paid fallback | **Completed** (2026-12-26) |
+| **2** | End-to-end dual-agent POC | Transport-independent orchestrator: 2 sequential tasks between ChatGPT (first validated Supervisor) and Antigravity with local diff, review, correction loop, cancel | **In Progress** |
+| **3** | Desktop & Express.js foundation | Electron + Vite + React + Tailwind shell, secure preload/IPC, loopback-only Express.js REST API + SSE/Socket.IO stream, local auth/CORS, settings, mock mode | Not Started |
 | **4** | Workspace and editor | Folder open, explorer, Monaco tabs, save, watcher, diff, path-escape protection | Not Started |
-| **5** | Provider connections and chat | SIWC account UI + streaming chat, Antigravity detect/connect, disconnect | Not Started |
+| **5** | Provider connections, Supervisor selector and chat | Selector UI (ChatGPT/Gemini/Claude, one active; unvalidated marked unavailable), fixed Antigravity display, SIWC UI + chat | Not Started |
 | **6** | Provider tool and event bridge | Context tools, Antigravity adapter/ACP evaluation, event stream, cancellation | Not Started |
 | **7** | Plan and shared memory | Plan schemas, task graph, SQLite migrations, `.nexus/` snapshots, context bundle | Not Started |
 | **8** | Autonomous orchestration | State machine, durable queue, retries/timeouts, manual & semi-autonomous modes | Not Started |
-| **9** | Independent review and testing | Diff analysis, structured reviews, deterministic tests, optional Gemini reviewer | Not Started |
+| **9** | Independent review, testing and Gemini adapter | Diff analysis, structured reviews, deterministic tests, Gemini Supervisor adapter if authorized | Not Started |
 | **10** | Terminal, local Git and checkpoints | xterm.js/PTY terminal, process manager, safe local checkpoints, restore preview | Not Started |
 | **11** | Full automation controls | Opt-in autonomous mode, budgets/turns, approval gates, pause/resume, recovery | Not Started |
 | **12** | Security and reliability hardening | Threat model tests, malicious fixtures, IPC audit, secret redaction, log bounds | Not Started |
-| **13** | Advanced IDE features | Search, LSP (if justified), preview, ACP upgrade, optional MCP/GitHub backup | Not Started |
+| **13** | Advanced IDE features and Claude adapter | Search, LSP (if justified), preview, ACP upgrade, Claude Supervisor adapter (official API / permitted Claude Code), optional MCP/GitHub | Not Started |
 | **14** | Release | Windows packaging, clean-machine installer test, user/troubleshooting docs | Not Started |
 
 ## Related Governance Documents

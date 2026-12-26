@@ -41,7 +41,13 @@ export function buildEphemeralSettings(opts = {}) {
     );
   }
 
-  const deny = [...DEFAULT_DENY_RULES, ...(opts.extraDenyRules ?? [])];
+  const deny = [...DEFAULT_DENY_RULES];
+  if (process.env.LOCALAPPDATA) {
+    const authStorePath = path.resolve(process.env.LOCALAPPDATA, 'NexusAIIDE', 'poc-auth');
+    deny.push(`read_file(${authStorePath})`);
+    deny.push(`write_file(${authStorePath})`);
+  }
+  deny.push(...(opts.extraDenyRules ?? []));
   const allow = [...(opts.extraAllowRules ?? [])];
   const ask = [...(opts.extraAskRules ?? [])];
 

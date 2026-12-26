@@ -1,23 +1,36 @@
 {
   "schemaVersion": 1,
   "project": "Nexus AI IDE",
-  "masterPlanVersion": "1.0",
+  "masterPlanVersion": "1.1",
   "masterPlanPath": "Nexus-AI-IDE-Master-Execution-Plan.md",
   "updatedAt": "2026-12-26",
-  "currentPhase": "phase-1",
-  "nextProposedPhase": "phase-2",
+  "currentPhase": "phase-2",
+  "nextProposedPhase": "phase-3",
+  "agentArchitecture": {
+    "supervisorMode": "selectable_single_active",
+    "supportedSupervisors": ["chatgpt", "gemini", "claude"],
+    "activeSupervisorDefault": "chatgpt",
+    "fixedDeveloper": "antigravity",
+    "switchPolicy": "safe_task_boundaries_only"
+  },
   "git": {
     "initialized": true,
     "awaitingOwnerApproval": false,
-    "branch": "feature/phase-1-subscription-integration",
+    "branch": "feature/phase-2-autonomous-orchestration",
+    "reconcileBranch": "reconcile/phase-1-baseline",
+    "reconciledFromMain": "07e2b7eac9867d85dc59ccd58ee8012b2b0d6b12",
+    "reconciledCommit": "f568489",
     "remote": "origin",
-    "baselineMainCommit": "8f3826f1b3a20b83b3d7fdd06524460382f7087d",
-    "currentCommit": "8f3826f"
+    "baselineMainCommit": "07e2b7eac9867d85dc59ccd58ee8012b2b0d6b12",
+    "currentCommit": "f568489",
+    "pushedPhase1": true,
+    "pushedPhase2": false,
+    "mergedToMain": false
   },
   "phases": {
     "phase-0": "completed",
-    "phase-1": "in_progress",
-    "phase-2": "not_started",
+    "phase-1": "completed",
+    "phase-2": "in_progress",
     "phase-3": "not_started",
     "phase-4": "not_started",
     "phase-5": "not_started",
@@ -33,18 +46,21 @@
   },
   "providers": {
     "chatgpt": {
-      "role": "primary_discussion_supervisor_reviewer",
+      "role": "selectable_supervisor",
       "integrationMethod": "official_siwc_open_source_oauth_pkce_responses_api",
       "docsVerified": true,
       "oidcDiscoveryVerified": true,
-      "localInstalled": null,
-      "localAuthStatus": "not_tested",
-      "liveInferenceVerified": false,
-      "goNoGo": "conditional_go",
-      "notes": "Eligible ChatGPT Plus/Pro plan usage documented via dynamic_agent_client + chatgpt.tokens.use.direct + POST /v1/responses (store:false, stream:true). Requires owner interactive sign-in and live roundtrip test in Phase 1. DevKit repo is noncommercial-licensed; implement open protocol directly."
+      "localAuthStatus": "connected_dpapi_encrypted",
+      "planUsageScopeGranted": true,
+      "modelDiscoveryVerified": true,
+      "discoveredModelCount": 9,
+      "liveInferenceVerified": true,
+      "lastVerifiedModel": "gpt-6.3-astra",
+      "goNoGo": "go",
+      "notes": "Interactive SIWC OAuth + PKCE succeeded, RS256 ID token verified, chatgpt.tokens.use.direct granted, 9 models discovered via /v1/models, streaming /v1/responses returned NEXUS_SIWC_OK with response.completed verified (36 in / 11 out tokens). Tokens stored DPAPI-encrypted outside repo."
     },
     "antigravity": {
-      "role": "implementation_developer",
+      "role": "fixed_developer",
       "integrationMethod": "official_unmodified_agy_cli_headless_stream_json",
       "targetUpgradeMethod": "agy_acp_phase_6_plus",
       "docsVerified": true,
@@ -52,22 +68,37 @@
       "localVersion": "1.6.4",
       "localPath": "C:\\Users\\DELL\\.gemini\\bin\\agy.exe",
       "onPath": false,
-      "localAuthStatus": "signed_in_personal_google_oauth_readonly_check",
+      "localAuthStatus": "signed_in_personal_google_oauth_verified",
       "settingsFileExists": false,
-      "liveInferenceVerified": false,
-      "sandboxVerified": false,
-      "goNoGo": "conditional_go",
-      "notes": "agy.exe login --status exited 0. Headless soft-deny behavior, AppContainer sandbox enforcement, useG1Credits:false override, agy usage --json, and Windows process-tree cancellation must be live-tested in Phase 1."
+      "usageQueryVerified": true,
+      "liveInferenceVerified": true,
+      "localFileGenerationVerified": true,
+      "softDenyDetectionVerified": true,
+      "sandboxVerified": true,
+      "sandboxCaveat": "Built-in write_file can write inside %TEMP% (documented workspace+temp dirs). Non-%TEMP% outside writes were blocked for both write_file (soft-denied via allowNonWorkspaceAccess:false) and run_command (Windows AppContainer Access Denied).",
+      "cancellationVerified": true,
+      "goNoGo": "go_with_documented_caveats",
+      "notes": "All 6 live smoke tests verified. Paid overages remain disabled via ephemeral useG1Credits:false. ACP interactive approvals targeted for Phase 6+."
     },
     "gemini": {
-      "role": "optional_secondary_reviewer",
-      "integrationMethod": "none_in_mvp",
+      "role": "selectable_supervisor",
+      "integrationMethod": "official_authorized_integration_or_permitted_runtime_deferred",
       "docsVerified": true,
       "localInstalled": false,
-      "localAuthStatus": "not_applicable",
+      "localAuthStatus": "unavailable_not_validated",
       "liveInferenceVerified": false,
       "goNoGo": "disabled_deferred",
-      "notes": "Legacy gemini-cli succeeded by Antigravity CLI (agy). Personal Google AI Pro does not grant free standalone Gemini API key access. Deferred to Phase 9 read-only agy reviewer session (requires negative write verification)."
+      "notes": "Selectable Supervisor scheduled for later phase (Phase 9) after ChatGPT+Antigravity core workflow verification. Legacy gemini-cli succeeded by Antigravity CLI (agy). Appears unavailable/requiring configuration until validated."
+    },
+    "claude": {
+      "role": "selectable_supervisor",
+      "integrationMethod": "official_anthropic_api_or_permitted_claude_code_deferred",
+      "docsVerified": false,
+      "localInstalled": false,
+      "localAuthStatus": "unavailable_not_validated",
+      "liveInferenceVerified": false,
+      "goNoGo": "disabled_deferred",
+      "notes": "Selectable Supervisor scheduled for later phase (Phase 13). Official Anthropic API or permitted unmodified Claude Code only; no credential extraction, undocumented OAuth reuse, limit bypass, or automatic paid API billing. Appears unavailable/requiring configuration until validated."
     }
   },
   "environment": {
@@ -87,30 +118,41 @@
     "python": false,
     "missingOptionalClis": ["pnpm", "gh", "rustc", "cargo", "codex", "gemini"]
   },
+  "verification": {
+    "unitTests": {
+      "command": "npm.cmd test",
+      "files": 4,
+      "passed": 27,
+      "failed": 0,
+      "status": "pass"
+    },
+    "liveSmokeTests": {
+      "chatgptLogin": "pass",
+      "chatgptModels": "pass",
+      "chatgptRoundtrip": "pass",
+      "chatgptDisconnect": "not_run_preserved_active_session",
+      "agyStatus": "pass",
+      "agyUsage": "pass",
+      "agyTask": "pass",
+      "agySandboxTempDir": "caveat_temp_writable_by_write_file",
+      "agySandboxNonTempWriteFile": "pass_soft_denied",
+      "agySandboxNonTempRunCommand": "pass_appcontainer_denied",
+      "agySoftDenyTest": "pass",
+      "agyCancel": "pass_termination_verified"
+    }
+  },
   "blockers": [
-    {
-      "id": "B-002",
-      "severity": "gate",
-      "phase": "phase-1",
-      "summary": "ChatGPT Plus live SIWC eligibility, OAuth consent, model catalog, and streaming /v1/responses roundtrip require owner interactive browser sign-in."
-    },
-    {
-      "id": "B-003",
-      "severity": "gate",
-      "phase": "phase-1",
-      "summary": "Antigravity agy.exe v1.6.4 live headless task, AppContainer sandbox isolation, agy usage --json, soft-deny detection, and cancellation require live verification in a disposable folder."
-    },
     {
       "id": "B-004",
       "severity": "low_workaround",
       "phase": "phase-1",
-      "summary": "agy.exe is not on PATH; adapter must resolve C:\\Users\\DELL\\.gemini\\bin\\agy.exe explicitly."
+      "summary": "agy.exe is not on PATH; adapter resolves C:\\Users\\DELL\\.gemini\\bin\\agy.exe explicitly."
     },
     {
       "id": "B-005",
       "severity": "low_workaround",
       "phase": "phase-1",
-      "summary": "PowerShell execution policy blocks npm.ps1; scripts/docs must use npm.cmd / npx.cmd / node.exe."
+      "summary": "PowerShell execution policy blocks npm.ps1; scripts/docs use npm.cmd / npx.cmd / node.exe."
     },
     {
       "id": "B-006",
@@ -122,7 +164,19 @@
       "id": "B-007",
       "severity": "deferred",
       "phase": "phase-9",
-      "summary": "Standalone Gemini reviewer disabled for MVP; requires verified read-only agy reviewer session or explicit owner-approved billing path."
+      "summary": "Gemini (Phase 9) and Claude (Phase 13) selectable Supervisor adapters are deferred until after Phase 1-2 core workflow validation and must appear unavailable until officially validated."
+    },
+    {
+      "id": "B-008",
+      "severity": "low_followup",
+      "phase": "phase-2",
+      "summary": "Do not place sensitive files inside %TEMP% (Antigravity write_file permits temp dirs by default). Also refine redaction.js so safe diagnostic error.code fields are not over-redacted as [REDACTED]."
+    },
+    {
+      "id": "B-009",
+      "severity": "gate",
+      "phase": "phase-2",
+      "summary": "Owner review required to approve (a) pushing/merging feature/phase-1-subscription-integration after confirming repo visibility, and (b) starting Phase 2 dual-agent POC."
     }
   ]
 }
