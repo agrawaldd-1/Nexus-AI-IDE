@@ -1,0 +1,47 @@
+# Nexus AI IDE — Architectural Decision Records (ADRs)
+
+All Phase 0 decisions recorded on **2026-12-26**.
+
+---
+
+## ADR-001: Implement OpenAI SIWC Protocol Directly (Do Not Vendor DevKit)
+- **Status:** Accepted
+- **Context:** OpenAI publishes `openai/sign-in-with-chatgpt-devkit` with `@siwc/local` and `@siwc/react`. Inspection of its `README.md` shows it is licensed under the **Sign-in with ChatGPT DevKit Noncommercial License v1.0** and its reference app (`Paste Perfect`) targets macOS.
+- **Decision:** Implement the documented, open OAuth 2.0 + PKCE (`S256`) + OIDC Dynamic Public Client Registration + `POST /v1/responses` SSE protocol directly in Nexus JavaScript (`packages/providers/chatgpt/`), using `jose` for RS256 JWKS verification and standard Node.js `http`/`crypto`/`fetch`. Use the official DevKit only as conceptual reference.
+- **Alternatives Considered:** Vendoring `@siwc/local` (rejected due to noncommercial license constraints and macOS assumptions); unofficial cookie/web scraping (strictly prohibited).
+- **Consequences:** Slightly more auth/refresh code to maintain and unit-test, but full license clarity, Windows-native credential protection, and clean replacement boundaries.
+
+## ADR-002: Antigravity CLI Headless `stream-json` for Phase 1–2; Evaluate `agy acp` in Phase 6+
+- **Status:** Accepted
+- **Context:** Local `agy.exe` v`1.6.4` supports both headless print mode (`-p`, `--output-format stream-json`, `--input-format stream-json`, `--conversation <id>`, `--sandbox`, `--settings`) and ACP (`agy acp --process-per-session --sandbox`). Headless mode soft-denies approval-requiring actions with exit `0` + `stderr` notice, whereas ACP provides native Allow/Deny cards, live diffs, and `/usage` without consuming a model turn.
+- **Decision:** Start Phase 1–2 POC with headless `stream-json` plus ephemeral `--settings` (`useG1Credits: false`, `enableTerminalSandbox: true`, `allowNonWorkspaceAccess: false`, `agentMode: "accept-edits"`, Windows `regex:` deny rules) and explicit soft-deny detection. Target `agy acp --process-per-session --sandbox` for Phase 6+ desktop interactive approvals.
+- **Alternatives Considered:** Jumping straight to ACP in Phase 1 (adds JSON-RPC client complexity before validating subscription auth and sandbox basics); using `--dangerously-skip-permissions` (strictly rejected).
+- **Consequences:** Minimal, fast-to-validate Phase 1 adapter with clear upgrade path for desktop UX.
+
+## ADR-003: Disable and Defer Gemini Secondary Reviewer for MVP (Phases 1–2)
+- **Status:** Accepted
+- **Context:** Official migration docs confirm legacy `gemini-cli` has been succeeded by Antigravity CLI (`agy`). Personal Google AI Pro/Ultra plans do not include free standalone Gemini Developer API (`GEMINI_API_KEY`) access.
+- **Decision:** Mark Gemini reviewer **disabled/deferred** for Phases 1–2. MVP operates with ChatGPT (Supervisor/Reviewer) + Antigravity (Developer). In Phase 9, evaluate a separate read-only `agy` reviewer session (`--mode plan` + explicit write/command deny rules verified via negative test) or owner-approved API key billing.
+- **Alternatives Considered:** Assuming AI Pro grants free Gemini API key access (factually false); unverified read-only reviewer claim (rejected).
+- **Consequences:** Keeps MVP truthful and unblocked while preserving a clean adapter slot for Phase 9.
+
+## ADR-004: Windows DPAPI Encrypted Storage for Phase 1; Electron `safeStorage` for Phase 3+
+- **Status:** Accepted
+- **Context:** ChatGPT SIWC tokens must never be saved in plaintext workspace files, SQLite, logs, or renderer memory. Phase 1 has no Electron runtime yet.
+- **Decision:** Store Phase 1 ChatGPT credential records encrypted with Windows DPAPI (`CurrentUser` scope) under `%LOCALAPPDATA%\NexusAIIDE\poc-auth\` (outside the workspace). In Phase 3+, transition to Electron `safeStorage` in the privileged main process.
+- **Alternatives Considered:** Plaintext JSON in user profile (insufficient protection on Windows); pulling in `keytar`/native addon in Phase 1 (unnecessary native build risk given missing MSVC Build Tools).
+- **Consequences:** Zero native addon compilation needed in Phase 1; strong OS-user-scoped encryption at rest.
+
+## ADR-005: Defer `git init` and Avoid PowerShell `.ps1` Shims
+- **Status:** Accepted
+- **Context:** Master Plan Section 0 requires owner approval before initializing a new Git repository. On this host, PowerShell execution policy is `Undefined` across all scopes (effective `Restricted`), which blocks `npm.ps1`.
+- **Decision:** Leave `.git` uninitialized until explicit owner approval. Invoke `npm.cmd`, `npx.cmd`, `node.exe`, `git.exe`, and `agy.exe` directly via `child_process.spawn` with explicit `argv` arrays (`shell: false`), never relying on PowerShell `.ps1` shims.
+- **Alternatives Considered:** Running `git init` proactively (violates Master Plan Section 0); modifying system PowerShell policy automatically (out of scope, requires owner consent).
+- **Consequences:** Clean governance boundary and reliable Windows subprocess execution without weakening system policy.
+
+## ADR-006: Mitigate Missing MSVC Build Tools / Python Before Phases 3–10
+- **Status:** Accepted
+- **Context:** Host has no Visual Studio Build Tools (`vswhere`/`cl`/`msbuild`/`cmake`) and no Python installation. This does not affect Phase 1–2 (pure Node.js JS), but can affect native Electron addons (`better-sqlite3` if no prebuilt binary matches, and `node-pty` in Phase 10).
+- **Decision:** Record as deferred blocker `B-006`. For SQLite (Phase 3/7), evaluate Node 26 built-in `node:sqlite` or prebuilt Electron-ABI packages first. Document MSVC Build Tools + Python installation as an owner prerequisite prior to Phase 10 (`node-pty`).
+- **Alternatives Considered:** Installing heavy C++ build tools now (unnecessary for Phase 0/1).
+- **Consequences:** Keeps Phase 1 lightweight and avoids surprise build failures later.

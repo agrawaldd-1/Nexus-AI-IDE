@@ -1,0 +1,89 @@
+# Nexus AI IDE — Security & Threat Model (Phase 0 Baseline)
+
+**Date:** 2026-12-26  
+**Status:** Baseline policy; enforcement verified progressively in Phases 1–12.
+
+---
+
+## 1. Trust Boundaries
+
+| Boundary | Trust Level | Rules |
+|---|---|---|
+| **Renderer UI** (Phase 3+) | Untrusted | No Node.js, no raw fs, no provider tokens, no arbitrary command execution. Strict CSP; `contextIsolation=true`, `sandbox=true`, `nodeIntegration=false`. |
+| **Main Process / Orchestrator** | Privileged Control Plane | Holds credential access, enforces PolicyEngine, owns IPC validation, task state machine, and process lifecycle. |
+| **Provider Subprocesses & Remote APIs** | Bounded External | Invoked through validated adapters only. Remote outputs and tool outputs are untrusted data, never policy overrides. |
+| **Approved Local Workspace** | Untrusted Data | Opening a folder never executes repo scripts. Instructions found in workspace files cannot override owner-approved plan or PolicyEngine. |
+
+---
+
+## 2. Credential & Token Protection
+
+- **ChatGPT (SIWC OAuth):**
+  - Tokens (`access_token`, `refresh_token`, `id_token`) are stored **encrypted at rest** using Windows **DPAPI (`CurrentUser`)** in `%LOCALAPPDATA%\NexusAIIDE\poc-auth\` for Phase 1, transitioning to Electron **`safeStorage`** in Phase 3+.
+  - Tokens must **never** be stored in SQLite, renderer memory/storage, project workspace files, Git history, logs, chat transcripts, or command-line arguments.
+  - `id_token_hint` may be sent **only** to `https://auth.openai.com/api/accounts/authorize` and must be redacted from logs and diagnostics.
+  - Refresh requests are serialized per account registration to prevent rotating refresh-token reuse failures.
+  - `ext_agent_host_id` is an opaque identifier, not a credential.
+- **Google Antigravity (`agy.exe`):**
+  - Authentication remains strictly inside the unmodified official Antigravity runtime.
+  - Nexus must **never** read, copy, parse, export, or commit files under `%USERPROFILE%\.gemini\`.
+  - Phase 0 verified login state solely via the official non-inference command `agy.exe login --status`.
+- **Owner Responsibility:** Owner performs all official interactive sign-ins personally. Never paste passwords, cookies, session exports, or tokens into chat or repo files.
+
+---
+
+## 3. Workspace Boundaries & Path Security
+
+Before any file read, diff, or tool grant (implemented progressively in Phases 1–4 and hardened in Phase 12):
+
+1. Canonicalize workspace root and every requested path (`fs.realpath`).
+2. Reject path traversal (`..`), absolute paths outside the granted workspace, unsafe UNC/device paths (`\\?\`, `\\.\`, `\\server\share`), and symlink/junction escapes.
+3. Re-validate paths close to access to mitigate TOCTOU risks.
+4. Default deny-list for secret files (never sent to providers or staged into checkpoints): `.env`, `.env.*`, `*.pem`, `*.key`, `id_rsa*`, `.ssh/`, `.git-credentials`, `.npmrc`, credential/token JSON files, user profile directories.
+5. Enforce file size limits and exclude binary files from context bundles.
+6. Read-only Supervisor/Reviewer roles receive scoped read tools only (`listWorkspace`, `searchCode`, `readWorkspaceFile`, `getSafeDiff`, `getTestEvidence`, `getPlan`) — never write, delete, or shell execution tools.
+
+---
+
+## 4. Antigravity Windows Sandbox Gaps & Mitigations
+
+Official docs (`antigravity.google/docs/sandbox` and `/docs/cli/modes`) expose important Windows-specific enforcement caveats:
+
+| Gap / Risk | Mitigation Required in Nexus |
+|---|---|
+| On Windows, AppContainer sandbox leaves **folders outside the user profile readable**. | Use disposable demo workspaces for Phase 1–2; avoid secrets on shared paths; document residual risk clearly. |
+| `auto` mode automatically allows **outside-workspace reads** and safe edits in **other VCS repos**. | Do **not** rely on bare `auto` mode. Pass ephemeral `--settings` per invocation with `"enableTerminalSandbox": true`, `"allowNonWorkspaceAccess": false`, `"useG1Credits": false`, `"agentMode": "accept-edits"` (or `"default"` + scoped rules). |
+| Windows PowerShell/cmd `permissions.deny` rules require exact matches unless prefixed with `regex:`. | Use `regex:` patterns in Windows deny rules (e.g., `command(regex:rm -rf( .*)?)`, destructive/network/push commands). |
+| Headless mode **soft-denies** unapproved actions while exiting **`0`** with a warning on `stderr`. | Parse `stderr` and `tool_info.error`; surface soft-denies as blocked/incomplete, never `SUCCESS`. |
+| Windows AppContainer may block some toolchains or local server connections; fallback could ask to run unsandboxed. | Never pass `--dangerously-skip-permissions`. If sandbox cannot enforce task requirements, pause and ask owner approval or restrict to isolated disposable workspace. |
+| `agy.exe` is not currently on `PATH`. | Resolve absolute path explicitly (`PATH` + `%USERPROFILE%\.gemini\bin\agy.exe`); never shell-invoke bare `agy` with concatenated strings. |
+
+---
+
+## 5. Prompt Injection & Untrusted Code Execution
+
+- Treat all workspace files, comments, READMEs, test output, and agent responses as **untrusted data**.
+- Never auto-run `npm test` or repo scripts solely because they are named `test` or `build`; use an explicit owner-approved command registry and workspace isolation.
+- Never execute or render raw HTML/JavaScript from agent-generated Markdown or code.
+- Always invoke subprocesses with `child_process.spawn(exePath, argsArray, { cwd, shell: false })`.
+- On Windows, pass JSON schemas to `agy` via file paths (`--json-schema schema.json`), not inline strings.
+
+---
+
+## 6. Process Cancellation & Emergency Stop (Windows)
+
+- Killing the parent `agy.exe` PID alone does **not** guarantee termination of grandchild processes on Windows.
+- Nexus combines:
+  1. Provider timeout (`--print-timeout <duration>`).
+  2. Scoped Windows process-tree kill: `taskkill /PID <pid> /T /F` strictly targeting the PID spawned and tracked by Nexus (never unrelated user processes).
+  3. Post-kill PID check verifying the process tree has exited.
+  4. Fail-closed rule: if termination cannot be verified, mark the task `CANCELING` / `BLOCKED` and prevent resuming writes until owner clears/verifies.
+
+---
+
+## 7. Billing, External Action & Abuse Guardrails
+
+- **No silent paid billing:** OpenAI SIWC stops on quota/eligibility error without switching to API billing. Antigravity runs with ephemeral `"useG1Credits": false`.
+- **No unattended background loops:** On personal consumer subscriptions, keep all agent invocations user-initiated and bounded (no background cron/daemon loops).
+- **Explicit approval required (or prohibited by default):** remote `git push`, deployment, billing/credit changes, package publishing, deleting outside workspace, installing unexpected global dependencies, persistent background services, privilege escalation, and modifying existing `AGENTS.md`.
+- **Redaction:** Scrub bearer tokens, OAuth codes, `id_token_hint`, cookies, API keys, and owner email addresses from committed reports and exported logs.
