@@ -5,8 +5,12 @@ export const SettingsPatchSchema = z
     theme: z.enum(['dark', 'light']).optional(),
     defaultSupervisor: z.enum(['chatgpt', 'gemini', 'claude']).optional(),
     fontSize: z.number().int().min(11).max(22).optional(),
+    tabSize: z.number().int().min(2).max(8).optional(),
+    wordWrap: z.enum(['off', 'on']).optional(),
+    autosave: z.boolean().optional(),
     compactMode: z.boolean().optional(),
     showRightPanel: z.boolean().optional(),
+    explorerWidth: z.number().int().min(180).max(480).optional(),
   })
   .strict();
 
@@ -17,6 +21,7 @@ export const SseEventEnvelopeSchema = z.object({
     'APP_READY',
     'PROVIDER_STATUS_CHANGED',
     'SETTINGS_UPDATED',
+    'WORKSPACE_FILES_CHANGED',
     'MOCK_RUN_STARTED',
     'MOCK_TASK_ASSIGNED',
     'MOCK_TASK_COMPLETED',

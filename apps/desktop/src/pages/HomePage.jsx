@@ -1,9 +1,35 @@
-import React from 'react';
+import React, { useState } from 'react';
 import { FolderPlus, FolderOpen, Cpu, ShieldCheck, ArrowRight } from 'lucide-react';
 import { useAppStore } from '../stores/app-store.js';
+import { useWorkspaceStore } from '../stores/workspace-store.js';
 
 export function HomePage() {
   const { appInfo, providers, backendStatus, setActiveNav } = useAppStore();
+  const {
+    activeWorkspace,
+    recentWorkspaces,
+    openWorkspaceDialog,
+    openWorkspaceByPath,
+    createEmptyProject,
+  } = useWorkspaceStore();
+  const [creating, setCreating] = useState(false);
+  const [folderName, setFolderName] = useState('');
+
+  const handleOpenFolder = async () => {
+    const ok = await openWorkspaceDialog();
+    if (ok) setActiveNav('workspace');
+  };
+
+  const handleCreateProject = async (e) => {
+    e.preventDefault();
+    if (!folderName.trim()) return;
+    const ok = await createEmptyProject(folderName);
+    if (ok) {
+      setCreating(false);
+      setFolderName('');
+      setActiveNav('workspace');
+    }
+  };
 
   return (
     <div className="mx-auto max-w-5xl space-y-6">
@@ -17,24 +43,22 @@ export function HomePage() {
         <div className="mt-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
           <button
             type="button"
-            disabled
-            title="Scheduled for Phase 4"
-            className="flex flex-col items-start gap-2 rounded-md border border-[var(--nexus-border)] bg-[var(--nexus-elevated)]/50 p-3.5 text-left opacity-65 cursor-not-allowed"
+            onClick={() => setCreating((v) => !v)}
+            className="flex flex-col items-start gap-2 rounded-md border border-[var(--nexus-border)] bg-[var(--nexus-elevated)] p-3.5 text-left hover:border-[var(--nexus-accent)]"
           >
             <FolderPlus size={18} className="text-[var(--nexus-accent)]" />
             <div className="text-xs font-semibold">New Project</div>
-            <div className="text-[11px] text-[var(--nexus-muted)]">Scheduled for Phase 4</div>
+            <div className="text-[11px] text-[var(--nexus-muted)]">Create empty local folder</div>
           </button>
 
           <button
             type="button"
-            disabled
-            title="Scheduled for Phase 4"
-            className="flex flex-col items-start gap-2 rounded-md border border-[var(--nexus-border)] bg-[var(--nexus-elevated)]/50 p-3.5 text-left opacity-65 cursor-not-allowed"
+            onClick={handleOpenFolder}
+            className="flex flex-col items-start gap-2 rounded-md border border-[var(--nexus-border)] bg-[var(--nexus-elevated)] p-3.5 text-left hover:border-[var(--nexus-accent)]"
           >
             <FolderOpen size={18} className="text-[var(--nexus-accent)]" />
             <div className="text-xs font-semibold">Open Folder</div>
-            <div className="text-[11px] text-[var(--nexus-muted)]">Scheduled for Phase 4</div>
+            <div className="text-[11px] text-[var(--nexus-muted)]">Select approved workspace</div>
           </button>
 
           <button
@@ -67,6 +91,23 @@ export function HomePage() {
             </div>
           </button>
         </div>
+        {creating && (
+          <form onSubmit={handleCreateProject} className="mt-4 flex items-center gap-2">
+            <input
+              type="text"
+              placeholder="New project folder name..."
+              value={folderName}
+              onChange={(e) => setFolderName(e.target.value)}
+              className="rounded border border-[var(--nexus-border)] bg-[var(--nexus-bg)] px-2.5 py-1.5 text-xs"
+            />
+            <button
+              type="submit"
+              className="rounded bg-[var(--nexus-accent)] px-3 py-1.5 text-xs font-semibold text-[#10151E]"
+            >
+              Choose Parent &amp; Create
+            </button>
+          </form>
+        )}
       </section>
 
       <div className="grid gap-4 md:grid-cols-2">
@@ -74,9 +115,33 @@ export function HomePage() {
           <h2 className="text-xs font-semibold uppercase tracking-wider text-[var(--nexus-muted)]">
             Recent Projects
           </h2>
-          <p className="mt-3 text-xs text-[var(--nexus-muted)]">
-            No workspace opened yet. Project history and local Monaco editing will be enabled in Phase 4.
-          </p>
+          {recentWorkspaces.length === 0 ? (
+            <p className="mt-3 text-xs text-[var(--nexus-muted)]">
+              No recent projects yet. Open a folder to get started.
+            </p>
+          ) : (
+            <ul className="mt-3 space-y-1.5">
+              {recentWorkspaces.map((w) => (
+                <li key={w.id}>
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      const ok = await openWorkspaceByPath(w.path);
+                      if (ok) setActiveNav('workspace');
+                    }}
+                    className={`flex w-full items-center justify-between rounded px-2.5 py-2 text-left text-xs hover:bg-[var(--nexus-elevated)] ${
+                      activeWorkspace?.id === w.id ? 'border border-[var(--nexus-accent)]/40 bg-[var(--nexus-elevated)]' : ''
+                    }`}
+                  >
+                    <span className="font-semibold">{w.name}</span>
+                    <span className="ml-3 truncate font-mono text-[11px] text-[var(--nexus-muted)]">
+                      {w.path}
+                    </span>
+                  </button>
+                </li>
+              ))}
+            </ul>
+          )}
         </section>
 
         <section className="rounded-lg border border-[var(--nexus-border)] bg-[var(--nexus-panel)] p-4">

@@ -19,6 +19,7 @@ export async function startServer(opts = {}) {
     authToken,
     allowedOrigins: opts.allowedOrigins ?? [],
     providerDeps: opts.providerDeps,
+    stateStore: opts.stateStore,
     appVersion: opts.appVersion,
   });
 

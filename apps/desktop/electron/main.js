@@ -1,7 +1,10 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { app, BrowserWindow, dialog, ipcMain, session } from 'electron';
+import { app, BrowserWindow, dialog, ipcMain, session, shell } from 'electron';
 import { startServer } from '../../../packages/server/server.js';
+import { AppStateStore } from '../../../packages/core/persistence/app-state-store.js';
+import { WorkspaceService } from '../../../packages/core/workspace/workspace-service.js';
+import { WorkspaceFileWatcher } from '../../../packages/core/workspace/file-watcher.js';
 import {
   attachNavigationGuards,
   getContentSecurityPolicy,
@@ -17,11 +20,17 @@ const isDev = Boolean(process.env.NEXUS_DEV_URL) || !fs.existsSync(DIST_INDEX);
 let mainWindow = null;
 let backend = null;
 let stopSseBridge = null;
+let fileWatcher = null;
 let shuttingDown = false;
 
 async function shutdownGracefully() {
   if (shuttingDown) return;
   shuttingDown = true;
+  try {
+    await fileWatcher?.stop();
+  } catch {
+    // Ignore.
+  }
   try {
     stopSseBridge?.();
   } catch {
@@ -83,9 +92,13 @@ async function bootstrap() {
   const devOrigin = new URL(DEV_SERVER_URL).origin;
   applyCspHeader(isDev, devOrigin);
 
+  const stateStore = new AppStateStore();
+  const workspaceService = new WorkspaceService(stateStore);
+
   try {
     backend = await startServer({
       allowedOrigins: isDev ? [devOrigin] : [],
+      stateStore,
     });
   } catch (err) {
     const res = await dialog.showMessageBox({
@@ -104,11 +117,20 @@ async function bootstrap() {
     return;
   }
 
+  fileWatcher = new WorkspaceFileWatcher({
+    onBatch: (changes) => {
+      backend?.eventHub?.publish('WORKSPACE_FILES_CHANGED', { changes });
+    },
+  });
+
   registerIpcHandlers({
     ipcMain,
     dialog,
+    shell,
     getWindow: () => mainWindow,
     backend,
+    workspaceService,
+    fileWatcher,
     senderPolicy: { isDev, devOrigin },
   });
 

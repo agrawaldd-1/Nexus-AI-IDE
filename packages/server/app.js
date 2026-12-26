@@ -28,6 +28,7 @@ export function createApp(opts) {
   const services = createBackendServices({
     eventHub,
     providerDeps: opts.providerDeps,
+    stateStore: opts.stateStore,
   });
 
   app.disable('x-powered-by');

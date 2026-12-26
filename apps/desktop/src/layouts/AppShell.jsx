@@ -17,10 +17,11 @@ import {
 } from 'lucide-react';
 import { desktopApi } from '../services/desktop-api.js';
 import { useAppStore } from '../stores/app-store.js';
+import { useWorkspaceStore } from '../stores/workspace-store.js';
 
 const NAV_ITEMS = [
   { id: 'home', label: 'Home', icon: Home, available: true },
-  { id: 'workspace', label: 'Workspace', icon: FolderGit2, available: false, phaseLabel: 'Phase 4' },
+  { id: 'workspace', label: 'Workspace', icon: FolderGit2, available: true },
   { id: 'discussion', label: 'Discussion', icon: MessageSquare, available: false, phaseLabel: 'Phase 5' },
   { id: 'agent-control', label: 'Agent Control', icon: Workflow, available: true },
   { id: 'project-plan', label: 'Project Plan', icon: LayoutList, available: true },
@@ -41,6 +42,7 @@ export function AppShell({ children }) {
     updateSettings,
     toggleMaximize,
   } = useAppStore();
+  const { activeWorkspace, gitStatus } = useWorkspaceStore();
 
   const activeSup = architecture?.activeSupervisor ?? settings.defaultSupervisor ?? 'chatgpt';
   const supProvider = providers.find((p) => p.id === activeSup);
@@ -68,7 +70,7 @@ export function AppShell({ children }) {
           </svg>
           <span className="text-sm font-semibold tracking-tight">Nexus AI IDE</span>
           <span className="rounded border border-[var(--nexus-border)] bg-[var(--nexus-elevated)] px-2 py-0.5 text-[11px] text-[var(--nexus-muted)]">
-            No workspace open
+            {activeWorkspace ? activeWorkspace.name : 'No workspace open'}
           </span>
         </div>
 
@@ -250,7 +252,9 @@ export function AppShell({ children }) {
         </div>
         <div className="flex items-center gap-3">
           <span>Mode: SAFE_PREVIEW (Execution Disabled)</span>
-          <span>Git: N/A</span>
+          <span>
+            Git: {gitStatus?.isGitRepo ? gitStatus.branch : 'N/A'}
+          </span>
         </div>
       </footer>
     </div>

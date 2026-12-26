@@ -3,23 +3,29 @@ import { AppShell } from './layouts/AppShell.jsx';
 import { useAppStore } from './stores/app-store.js';
 import { desktopApi } from './services/desktop-api.js';
 import { HomePage } from './pages/HomePage.jsx';
+import { WorkspacePage } from './features/workspace/WorkspacePage.jsx';
 import { AgentControlPage } from './pages/AgentControlPage.jsx';
 import { ProjectPlanPage } from './pages/ProjectPlanPage.jsx';
 import { SettingsPage } from './pages/SettingsPage.jsx';
 import { ApprovalsPage } from './pages/ApprovalsPage.jsx';
 import { PreviewPage } from './pages/PreviewPage.jsx';
+import { useWorkspaceStore } from './stores/workspace-store.js';
 
 export function App() {
   const { activeNav, loading, error, bootstrap, pushEvent } = useAppStore();
+  const { loadWorkspaceState, handleWatcherChanges } = useWorkspaceStore();
 
   useEffect(() => {
-    bootstrap();
+    bootstrap().then(() => loadWorkspaceState());
     if (!desktopApi.isAvailable()) return undefined;
     const unsubscribe = desktopApi.subscribeEvents((evt) => {
       pushEvent(evt);
+      if (evt?.type === 'WORKSPACE_FILES_CHANGED' && evt?.payload?.changes) {
+        handleWatcherChanges(evt.payload.changes);
+      }
     });
     return () => unsubscribe();
-  }, [bootstrap, pushEvent]);
+  }, [bootstrap, pushEvent, loadWorkspaceState, handleWatcherChanges]);
 
   const renderPage = () => {
     if (loading) {
@@ -45,13 +51,7 @@ export function App() {
       case 'approvals':
         return <ApprovalsPage />;
       case 'workspace':
-        return (
-          <PreviewPage
-            title="Workspace & Code Editor"
-            phase="Phase 4"
-            description="Local folder explorer, Monaco multi-tab editing, search, and read-only Git diff will be enabled in Phase 4."
-          />
-        );
+        return <WorkspacePage />;
       case 'discussion':
         return (
           <PreviewPage

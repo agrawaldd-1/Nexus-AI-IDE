@@ -11,7 +11,7 @@ import { SettingsPatchSchema } from '../schemas/api-schemas.js';
  * @param {object} [opts.providerDeps]
  */
 export function createBackendServices(opts) {
-  const { eventHub, providerDeps = {} } = opts;
+  const { eventHub, providerDeps = {}, stateStore } = opts;
   const chatgpt = providerDeps.chatgpt ?? new ChatGPTAdapter();
   const antigravity = providerDeps.antigravity ?? new AntigravityAdapter();
 
@@ -19,8 +19,13 @@ export function createBackendServices(opts) {
     theme: 'dark',
     defaultSupervisor: 'chatgpt',
     fontSize: 13,
+    tabSize: 2,
+    wordWrap: 'off',
+    autosave: false,
     compactMode: false,
     showRightPanel: true,
+    explorerWidth: 260,
+    ...(stateStore ? stateStore.getState().settings : {}),
     ...(opts.initialSettings ?? {}),
   };
 
@@ -144,6 +149,11 @@ export function createBackendServices(opts) {
       throw err;
     }
     settings = { ...settings, ...validated };
+    if (stateStore) {
+      stateStore.update((draft) => {
+        draft.settings = { ...draft.settings, ...validated };
+      });
+    }
     eventHub.publish('SETTINGS_UPDATED', { settings });
     return getSettings();
   }
