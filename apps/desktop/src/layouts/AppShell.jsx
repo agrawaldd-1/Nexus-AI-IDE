@@ -1,15 +1,17 @@
 import React from 'react';
 import {
+  Activity,
   CheckCircle2,
   ClipboardCheck,
-  FolderGit2,
+  Code2,
+  Folder,
+  GitBranch,
   Home,
   LayoutList,
   MessageSquare,
   Minus,
   PanelRightClose,
   PanelRightOpen,
-  PlayCircle,
   Settings,
   Square,
   Workflow,
@@ -19,15 +21,14 @@ import { desktopApi } from '../services/desktop-api.js';
 import { useAppStore } from '../stores/app-store.js';
 import { useWorkspaceStore } from '../stores/workspace-store.js';
 
-const NAV_ITEMS = [
-  { id: 'home', label: 'Home', icon: Home, available: true },
-  { id: 'workspace', label: 'Workspace', icon: FolderGit2, available: true },
-  { id: 'discussion', label: 'Discussion', icon: MessageSquare, available: false, phaseLabel: 'Phase 5' },
-  { id: 'agent-control', label: 'Agent Control', icon: Workflow, available: true },
-  { id: 'project-plan', label: 'Project Plan', icon: LayoutList, available: true },
-  { id: 'automation', label: 'Automation', icon: PlayCircle, available: false, phaseLabel: 'Phase 8' },
-  { id: 'approvals', label: 'Approvals', icon: ClipboardCheck, available: true },
-  { id: 'settings', label: 'Settings', icon: Settings, available: true },
+const TOP_TABS = [
+  { id: 'home', label: 'Home', icon: Home },
+  { id: 'workspace', label: 'Workspace', icon: Code2 },
+  { id: 'discussion', label: 'Discussion', icon: MessageSquare },
+  { id: 'agent-control', label: 'Agent Control', icon: Workflow },
+  { id: 'project-plan', label: 'Project Plan', icon: LayoutList },
+  { id: 'approvals', label: 'Approvals', icon: ClipboardCheck },
+  { id: 'settings', label: 'Settings', icon: Settings },
 ];
 
 export function AppShell({ children }) {
@@ -47,6 +48,7 @@ export function AppShell({ children }) {
   const activeSup = architecture?.activeSupervisor ?? settings.defaultSupervisor ?? 'chatgpt';
   const supProvider = providers.find((p) => p.id === activeSup);
   const devProvider = providers.find((p) => p.id === 'antigravity');
+  const fullBleed = activeNav === 'workspace' || activeNav === 'discussion';
 
   return (
     <div
@@ -54,30 +56,92 @@ export function AppShell({ children }) {
         settings.theme === 'light' ? 'theme-light' : ''
       }`}
     >
-      {/* Top Application Bar */}
-      <header className="app-drag flex h-11 shrink-0 items-center justify-between border-b border-[var(--nexus-border)] bg-[var(--nexus-panel)] px-3 select-none">
-        <div className="app-no-drag flex items-center gap-2.5">
-          <svg
-            width="20"
-            height="20"
-            viewBox="0 0 24 24"
-            fill="none"
-            aria-label="Nexus AI IDE logo"
-            className="shrink-0"
+      {/* Unified Top Application Bar */}
+      <header className="app-drag flex h-12 shrink-0 items-center justify-between border-b border-[var(--nexus-border)] bg-[var(--nexus-panel)] px-3 select-none">
+        {/* Left: Brand + Workspace Context */}
+        <div className="app-no-drag flex items-center gap-2.5 min-w-0">
+          <button
+            type="button"
+            onClick={() => setActiveNav('home')}
+            className="flex items-center gap-2 rounded px-1 py-0.5 hover:bg-[var(--nexus-elevated)]"
+            title="Nexus AI IDE Home"
           >
-            <rect x="2" y="2" width="20" height="20" rx="5" stroke="#36D2B2" strokeWidth="1.8" />
-            <path d="M7.5 16.5V7.5L16.5 16.5V7.5" stroke="#A78BFA" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" />
-          </svg>
-          <span className="text-sm font-semibold tracking-tight">Nexus AI IDE</span>
-          <span className="rounded border border-[var(--nexus-border)] bg-[var(--nexus-elevated)] px-2 py-0.5 text-[11px] text-[var(--nexus-muted)]">
-            {activeWorkspace ? activeWorkspace.name : 'No workspace open'}
-          </span>
+            <svg
+              width="22"
+              height="22"
+              viewBox="0 0 24 24"
+              fill="none"
+              aria-label="Nexus AI IDE logo"
+              className="shrink-0"
+            >
+              <path
+                d="M12 2.5L20 7V17L12 21.5L4 17V7L12 2.5Z"
+                stroke="#20E3B2"
+                strokeWidth="1.8"
+                fill="rgba(32,227,178,0.1)"
+              />
+              <path
+                d="M8.5 15.5V8.5L15.5 15.5V8.5"
+                stroke="#20E3B2"
+                strokeWidth="1.9"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+              />
+            </svg>
+            <span className="text-[13px] font-semibold tracking-tight text-[#F1F5F9]">
+              Nexus AI IDE
+            </span>
+          </button>
+
+          <span className="h-4 w-px bg-[var(--nexus-border)]" />
+
+          <button
+            type="button"
+            onClick={() => setActiveNav(activeWorkspace ? 'workspace' : 'home')}
+            className="flex items-center gap-1.5 rounded-md border border-[var(--nexus-border)] bg-[#0E151E] px-2.5 py-1 text-[11px] text-[var(--nexus-muted)] hover:border-[#2C3B4E] hover:text-[var(--nexus-text)]"
+            title={activeWorkspace?.path || 'No workspace open'}
+          >
+            <Folder size={13} className="text-[var(--nexus-accent)]" />
+            <span className="max-w-[160px] truncate font-medium text-[var(--nexus-text)]">
+              {activeWorkspace ? activeWorkspace.name : 'No workspace'}
+            </span>
+          </button>
         </div>
 
+        {/* Center: Primary Navigation Tabs */}
+        <nav aria-label="Primary navigation" className="app-no-drag flex h-full items-center gap-1">
+          {TOP_TABS.map((tab) => {
+            const Icon = tab.icon;
+            const active = activeNav === tab.id;
+            return (
+              <button
+                key={tab.id}
+                type="button"
+                onClick={() => setActiveNav(tab.id)}
+                className={`relative flex h-full items-center gap-1.5 px-3 text-xs font-medium transition-colors ${
+                  active
+                    ? 'text-[#F1F5F9] bg-[var(--nexus-accent-soft)]/50'
+                    : 'text-[var(--nexus-muted)] hover:text-[var(--nexus-text)] hover:bg-[var(--nexus-elevated)]/40'
+                }`}
+              >
+                <Icon
+                  size={14}
+                  className={active ? 'text-[var(--nexus-accent)]' : 'text-[var(--nexus-muted)]'}
+                />
+                <span>{tab.label}</span>
+                {active && (
+                  <span className="absolute inset-x-0 bottom-0 h-[2px] bg-[var(--nexus-accent)]" />
+                )}
+              </button>
+            );
+          })}
+        </nav>
+
+        {/* Right: Backend Status, Right Drawer Toggle & Window Controls */}
         <div className="app-no-drag flex items-center gap-2">
           <span
-            className="flex items-center gap-1.5 rounded bg-[var(--nexus-elevated)] px-2 py-0.5 text-[11px] text-[var(--nexus-muted)]"
-            title="Express Loopback Status"
+            className="hidden sm:flex items-center gap-1.5 rounded-md border border-[var(--nexus-border)] bg-[#0E151E] px-2.5 py-1 text-[11px] text-[var(--nexus-muted)]"
+            title="Authenticated Loopback Backend"
           >
             <span
               className={`h-2 w-2 rounded-full ${
@@ -90,8 +154,8 @@ export function AppShell({ children }) {
           <button
             type="button"
             onClick={() => updateSettings({ showRightPanel: !settings.showRightPanel })}
-            className="rounded p-1.5 text-[var(--nexus-muted)] hover:bg-[var(--nexus-elevated)] hover:text-[var(--nexus-text)]"
-            title="Toggle contextual panel"
+            className="rounded-md p-1.5 text-[var(--nexus-muted)] hover:bg-[var(--nexus-elevated)] hover:text-[var(--nexus-text)]"
+            title="Toggle Agent & SSE Drawer"
             aria-label="Toggle contextual panel"
           >
             {settings.showRightPanel ? <PanelRightClose size={15} /> : <PanelRightOpen size={15} />}
@@ -100,7 +164,7 @@ export function AppShell({ children }) {
           <button
             type="button"
             onClick={() => setActiveNav('settings')}
-            className="rounded p-1.5 text-[var(--nexus-muted)] hover:bg-[var(--nexus-elevated)] hover:text-[var(--nexus-text)]"
+            className="rounded-md p-1.5 text-[var(--nexus-muted)] hover:bg-[var(--nexus-elevated)] hover:text-[var(--nexus-text)]"
             title="Settings"
             aria-label="Open Settings"
           >
@@ -108,7 +172,7 @@ export function AppShell({ children }) {
           </button>
 
           {/* Standard Windows Window Controls */}
-          <div className="ml-2 flex items-center border-l border-[var(--nexus-border)] pl-2">
+          <div className="ml-1 flex items-center border-l border-[var(--nexus-border)] pl-2">
             <button
               type="button"
               onClick={() => desktopApi.windowControl('minimize')}
@@ -137,41 +201,13 @@ export function AppShell({ children }) {
         </div>
       </header>
 
-      {/* Main Body: Left Rail + Content + Optional Right Panel */}
+      {/* Main Content + Optional Right Agent/SSE Drawer */}
       <div className="flex min-h-0 flex-1">
-        <nav
-          aria-label="Primary navigation"
-          className="flex w-52 shrink-0 flex-col gap-1 border-r border-[var(--nexus-border)] bg-[var(--nexus-panel)] p-2"
+        <main
+          className={`min-w-0 flex-1 bg-[var(--nexus-bg)] ${
+            fullBleed ? 'overflow-hidden p-2.5' : 'overflow-y-auto p-6'
+          }`}
         >
-          {NAV_ITEMS.map((item) => {
-            const Icon = item.icon;
-            const active = activeNav === item.id;
-            return (
-              <button
-                key={item.id}
-                type="button"
-                onClick={() => setActiveNav(item.id)}
-                className={`flex items-center justify-between rounded-md px-2.5 py-2 text-left text-xs font-medium transition-colors ${
-                  active
-                    ? 'bg-[var(--nexus-elevated)] text-[var(--nexus-accent)] border-l-2 border-[var(--nexus-accent)]'
-                    : 'text-[var(--nexus-muted)] hover:bg-[var(--nexus-elevated)]/60 hover:text-[var(--nexus-text)]'
-                }`}
-              >
-                <span className="flex items-center gap-2.5">
-                  <Icon size={15} />
-                  <span>{item.label}</span>
-                </span>
-                {!item.available && (
-                  <span className="rounded bg-[var(--nexus-bg)] px-1.5 py-0.5 text-[10px] text-[var(--nexus-muted)]">
-                    {item.phaseLabel}
-                  </span>
-                )}
-              </button>
-            );
-          })}
-        </nav>
-
-        <main className="min-w-0 flex-1 overflow-y-auto bg-[var(--nexus-bg)] p-5">
           {children}
         </main>
 
@@ -185,7 +221,7 @@ export function AppShell({ children }) {
                 Agent Architecture
               </h2>
               <div className="mt-2 space-y-2">
-                <div className="rounded-md border border-[var(--nexus-border)] bg-[var(--nexus-elevated)] p-2.5">
+                <div className="rounded-lg border border-[var(--nexus-border)] bg-[var(--nexus-elevated)] p-2.5">
                   <div className="flex items-center justify-between text-xs">
                     <span className="font-medium text-[var(--nexus-supervisor)]">Supervisor</span>
                     <span className="text-[11px] text-[var(--nexus-muted)]">
@@ -194,7 +230,7 @@ export function AppShell({ children }) {
                   </div>
                   <div className="mt-1 text-sm font-semibold capitalize">{activeSup}</div>
                 </div>
-                <div className="rounded-md border border-[var(--nexus-border)] bg-[var(--nexus-elevated)] p-2.5">
+                <div className="rounded-lg border border-[var(--nexus-border)] bg-[var(--nexus-elevated)] p-2.5">
                   <div className="flex items-center justify-between text-xs">
                     <span className="font-medium text-[var(--nexus-developer)]">Fixed Developer</span>
                     <span className="text-[11px] text-[var(--nexus-muted)]">
@@ -207,14 +243,15 @@ export function AppShell({ children }) {
             </div>
 
             <div>
-              <h2 className="text-[11px] font-semibold uppercase tracking-wider text-[var(--nexus-muted)]">
+              <h2 className="flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wider text-[var(--nexus-muted)]">
+                <Activity size={12} className="text-[var(--nexus-accent)]" />
                 Live SSE Stream ({events.length})
               </h2>
               <div className="mt-2 space-y-1.5">
                 {events.length === 0 ? (
                   <p className="text-xs text-[var(--nexus-muted)]">Waiting for backend events...</p>
                 ) : (
-                  events.slice(0, 8).map((ev) => (
+                  events.slice(0, 12).map((ev) => (
                     <div
                       key={ev.eventId}
                       className="rounded border border-[var(--nexus-border)] bg-[var(--nexus-bg)] px-2 py-1.5 text-[11px]"
@@ -237,9 +274,9 @@ export function AppShell({ children }) {
       {/* Bottom Status Bar */}
       <footer className="flex h-7 shrink-0 items-center justify-between border-t border-[var(--nexus-border)] bg-[var(--nexus-panel)] px-3 text-[11px] text-[var(--nexus-muted)]">
         <div className="flex items-center gap-4">
-          <span className="flex items-center gap-1">
-            <CheckCircle2 size={12} className="text-[#36D2B2]" />
-            Phase 3 Foundation
+          <span className="flex items-center gap-1.5 text-[#E2E8F0]">
+            <CheckCircle2 size={12} className="text-[var(--nexus-accent)]" />
+            Local-first · Phase 5
           </span>
           <span>
             Supervisor: <strong className="text-[var(--nexus-supervisor)] capitalize">{activeSup}</strong> (
@@ -250,10 +287,11 @@ export function AppShell({ children }) {
             {devProvider?.connectionStatus ?? 'unknown'})
           </span>
         </div>
-        <div className="flex items-center gap-3">
-          <span>Mode: SAFE_PREVIEW (Execution Disabled)</span>
-          <span>
-            Git: {gitStatus?.isGitRepo ? gitStatus.branch : 'N/A'}
+        <div className="flex items-center gap-4">
+          <span>Mode: Read-Only Discussion (Execution Phase 6)</span>
+          <span className="flex items-center gap-1">
+            <GitBranch size={11} />
+            {gitStatus?.isGitRepo ? gitStatus.branch : 'No Git'}
           </span>
         </div>
       </footer>

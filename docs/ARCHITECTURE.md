@@ -153,3 +153,24 @@ tests/
   - `node-pty` on Windows commonly requires Visual Studio Build Tools (MSVC) and Python when prebuilt binaries do not match the exact Electron ABI. Flagged as a Phase 10 prerequisite in `PROJECT_STATUS.json` (not needed for Phases 1–9).
 - **Subprocess / Tooling Rule on Windows:**
   - Always invoke `npm.cmd`, `npx.cmd`, `node.exe`, `git.exe`, and `agy.exe` directly via `child_process.spawn` with explicit `argv` arrays rather than PowerShell `.ps1` shims, due to the host's effective `Restricted` PowerShell execution policy.
+
+---
+
+## Phases 3–5 Desktop, Workspace & Discussion Architecture
+
+```text
+apps/desktop/
+├── electron/ (main.js, preload.cjs, security/window-security.js, ipc/register-ipc.js)
+└── src/ (React 19, Tailwind v4, Zustand stores, MonacoEditorView + local workers, WorkspacePage, DiscussionPage, ProvidersPage, SafeMarkdown)
+
+packages/
+├── server/ (app.js, server.js, middleware/*, schemas/api-schemas.js, services/{backend-services.js, event-hub.js})
+├── core/
+│   ├── persistence/app-state-store.js (%LOCALAPPDATA%\NexusAIIDE\app-state\state.json)
+│   ├── workspace/{workspace-service.js, file-ops.js, file-watcher.js, git-read-service.js}
+│   └── chat/{conversation-store.js, context-builder.js, chat-service.js}
+└── providers/manager.js (ChatGPT SIWC, Antigravity CLI read-only status, deferred Gemini/Claude)
+```
+
+- **Communication Flow:** Renderer (`window.nexus`) -> Zod-validated IPC (`register-ipc.js`) -> Electron Main -> Loopback Express (`127.0.0.1` + `x-nexus-auth`) -> `ProviderManager` / `ChatService` / `SseEventHub` -> Main SSE Bridge -> `nexus:event` -> Zustand stores (`app-store`, `workspace-store`, `chat-store`).
+- **Workspace & Editor Flow:** Privileged `WorkspaceService` + `file-ops.js` + `WorkspaceFileWatcher` (Chokidar) + `git-read-service.js` enforce canonical root & secret exclusions before Monaco renders/saves files or diffs.

@@ -3,7 +3,7 @@
 **Canonical Specification:** [Nexus-AI-IDE-Master-Execution-Plan.md](../Nexus-AI-IDE-Master-Execution-Plan.md)  
 **Version:** 1.2 | **Date:** 26 December 2026 | **Owner:** Darshan Agrawal  
 **Target:** Windows-first, local-first desktop IDE for subscription-powered multi-agent software development  
-**Current Status:** Phase 2 in progress on `feature/phase-2-autonomous-orchestration` (from reconciled baseline `f568489`). Architecture v1.2 includes hybrid Electron IPC + loopback Express.js backend scheduled for Phase 3.
+**Current Status:** Phases 0–5 completed on `feature/phase-3-5-desktop-workspace-ai-chat` (from Phase 2 baseline `8e9c592`). Awaiting owner review before Phase 6.
 
 > [!NOTE]
 > This file is a concise pointer and roadmap tracker. The complete, authoritative specification remains in the root [Nexus-AI-IDE-Master-Execution-Plan.md](../Nexus-AI-IDE-Master-Execution-Plan.md) to avoid content drift.

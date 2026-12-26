@@ -233,3 +233,15 @@ Auth check (`agy.exe login --status`) exited `0` locally. Live headless task exe
   - Usage: ChatGPT `9,215` tokens (`7,480` in / `1,735` out); Antigravity Gemini Weekly `93.1% → 92.8%`, 5h `72.3% → 71.3%`; Claude & GPT `100%`.
 - **Live Cancellation (`cancel-test`):** `taskStatus: "canceled"`, `orchestratorState: "CANCELED"`, `terminationVerified: true`.
 - **Workspace Isolation:** `workspaceIsOutsideTemp: true`, `mainRepoClean: true`.
+
+---
+
+## Phases 3–5 Desktop Integration Addendum (2026-12-26)
+
+- **Express Loopback & Electron Preload:** Verified `127.0.0.1` binding, `x-nexus-auth` header auth (`401` on missing/query tokens), `403` on untrusted `Host`/`Origin`, SSE `/api/events` streaming (`CHAT_RUN_STARTED`, `CHAT_MESSAGE_DELTA`, `CHAT_MESSAGE_COMPLETED`, `WORKSPACE_FILES_CHANGED`, `PROVIDER_STATUS_CHANGED`), and graceful shutdown cleanup (`chatService.cancelAll()`, `fileWatcher.close()`).
+- **Phase 5 Live Desktop E2E (`node tests/e2e/desktop-phase5.mjs` -> `PHASE5_LIVE_E2E_OK`):**
+  - Reused existing DPAPI-encrypted ChatGPT SIWC session (`connectionStatus: "connected"`).
+  - Discovered `9` eligible models (`firstModel: "gpt-6.3-astra"`).
+  - Verified Antigravity CLI detection (`C:\Users\DELL\.gemini\bin\agy.exe`, v`1.6.4`, `connectionStatus: "connected"`).
+  - Confirmed `Gemini` and `Claude` honestly reported `unavailable`.
+  - Streamed a genuine live response (`197` chars) analyzing disposable `calculator.js` in the desktop Discussion UI, persisted locally, closed Electron, relaunched Electron, and recovered the persisted conversation cleanly without exposing credentials.

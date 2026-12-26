@@ -9,6 +9,8 @@ import { ProjectPlanPage } from './pages/ProjectPlanPage.jsx';
 import { SettingsPage } from './pages/SettingsPage.jsx';
 import { ApprovalsPage } from './pages/ApprovalsPage.jsx';
 import { PreviewPage } from './pages/PreviewPage.jsx';
+import { DiscussionPage } from './features/chat/DiscussionPage.jsx';
+import { useChatStore } from './stores/chat-store.js';
 import { useWorkspaceStore } from './stores/workspace-store.js';
 
 export function App() {
@@ -22,6 +24,12 @@ export function App() {
       pushEvent(evt);
       if (evt?.type === 'WORKSPACE_FILES_CHANGED' && evt?.payload?.changes) {
         handleWatcherChanges(evt.payload.changes);
+      }
+      if (evt?.type?.startsWith('CHAT_')) {
+        useChatStore.getState().handleSseEvent(evt);
+      }
+      if (evt?.type === 'PROVIDER_STATUS_CHANGED') {
+        useAppStore.getState().refreshProviders(false);
       }
     });
     return () => unsubscribe();
@@ -53,13 +61,7 @@ export function App() {
       case 'workspace':
         return <WorkspacePage />;
       case 'discussion':
-        return (
-          <PreviewPage
-            title="Supervisor AI Discussion"
-            phase="Phase 5"
-            description="Streaming multi-provider Supervisor discussion and workspace context attachments will be enabled in Phase 5."
-          />
-        );
+        return <DiscussionPage />;
       case 'automation':
         return (
           <PreviewPage

@@ -1,45 +1,33 @@
-# Current Task — Phase 2 Completed; Proposed Phase 3 (Electron + React + Express.js)
+# Current Task — Phases 3, 4 & 5 Completed; Proposed Phase 6
 
-**Phase 2 Status:** `COMPLETED & LIVE-VERIFIED` (2026-12-26) on branch `feature/phase-2-autonomous-orchestration`  
-**Phase 3 Status:** `AWAITING_OWNER_APPROVAL`  
+**Phases 3–5 Status:** `COMPLETED & LIVE-VERIFIED` (2026-12-26) on branch `feature/phase-3-5-desktop-workspace-ai-chat`  
+**Phase 6 Status:** `AWAITING_OWNER_APPROVAL`  
 **Remote Status:** Local commits only — no merge to `main`, no `git push`.
 
 ---
 
-## Phase 2 Summary (All Section 10 Criteria Met)
+## Phases 3–5 Completion Summary
 
-- Reconciled Phase 1 baseline (`reconcile/phase-1-baseline` @ `f568489` from `origin/main` @ `07e2b7e`, 0 drift).
-- Updated master specification to **v1.2** adding hybrid **Electron IPC + loopback Express.js** backend (scheduled Phase 3).
-- Resolved `B-008`: narrowed `redaction.js` so diagnostic `error.code` stays visible while OAuth `authorization_code` and `?code=...` remain redacted.
-- Implemented structured Zod task contracts, allowlisted deterministic verification runner, secret-excluding local evidence collector (with `trackedModifiedFiles` / `untrackedNewFiles` and `createSafeLocalCheckpoint()`), state machine, single-writer lock, idempotency keys, JSONL run journal with interrupted-run recovery, and `AutonomousOrchestrator`.
-- **Unit tests:** `npm.cmd test` — **7 files, 41 / 41 passed**.
-- **Live dual-agent POC (`ChatGPT gpt-6.3-astra` ↔ `Antigravity agy.exe v1.6.4`, non-`%TEMP%` workspace):**
-  - Run 1 verified bounded retry exhaustion (`BLOCKED` after 3 corrections = 4 attempts) and caught the missing per-task checkpoint commit.
-  - After adding `createSafeLocalCheckpoint()` + `untrackedNewFiles`, Run 2 achieved **`PROJECT_COMPLETE`** in `3m44s`:
-    - Task 1 (`phase-02-task-01`): Attempt 1 failed `node --test` (exit `1`, 5/8 passed, 3 injected edge cases failed) → ChatGPT returned `CHANGES_REQUIRED` → Orchestrator auto-sent correction → Antigravity fixed `src/slugify.js` → Attempt 2 `node --test` exit `0` (8/8 passed) → ChatGPT `PASS` → `TASK_VERIFIED` + safe local checkpoint.
-    - Task 2 (`phase-02-task-02`): ChatGPT auto-generated validated `TaskSpec` JSON (`uniqueSlug`) → Orchestrator auto-dispatched to Antigravity (zero manual prompt transfer) → `node --test` exit `0` → ChatGPT `PASS` → `PROJECT_COMPLETE`.
-  - Live `cancel-test`: **`taskStatus: "canceled"`, `orchestratorState: "CANCELED"`, `terminationVerified: true`**.
-  - Zero unauthorized outside-workspace modifications; main repository clean; active ChatGPT login session preserved.
+- **Phase 2 Security Hardening (`e979ff6`):** NUL-delimited Git status parsing, fail-closed `collectWorkspaceEvidence`, pre-staged user file isolation in `createSafeLocalCheckpoint()`, expanded secret redaction preserving `error.code`.
+- **Phase 3 (`c7183df`):** Hardened Electron shell (`contextIsolation: true`, `sandbox: true`, `nodeIntegration: false`, strict CSP, `assertTrustedIpcSender`), authenticated loopback-only `127.0.0.1` Express backend (`x-nexus-auth`, Host/Origin guards, Zod schemas, `SseEventHub`), and dark React + Tailwind desktop shell with honestly labeled `MOCK` Agent Control timeline.
+- **Phase 4 (`8b9cc7e`):** `WorkspaceService` with native folder dialog, canonical path/symlink/secret guards, lazy File Explorer, safe CRUD + `mtimeMs` external conflict detection + `shell.trashItem`, Chokidar debounced file watcher, bounded file/content search, read-only Git status + Monaco DiffEditor, multi-tab Monaco editor with local Vite workers, and versioned `%LOCALAPPDATA%\NexusAIIDE\app-state\state.json` persistence.
+- **Phase 5 (`4752a8a`, `21b63b8`):** `ProviderManager`, `ConversationStore` (with interrupted-stream recovery), `buildDiscussionContext` (enforcing workspace bounds & `.env`/binary/size limits), `ChatService` (streaming via SSE, 409 duplicate guard, cancellation), `ProvidersPage`, `DiscussionPage` (with `SafeMarkdown`, model selection, Workspace Context panel, image attachments), and live-verified ChatGPT SIWC streaming + Antigravity CLI status + Electron relaunch recovery (`PHASE5_LIVE_E2E_OK`).
 
 ---
 
-## Proposed Phase 3 Plan — Electron, React, Tailwind & Loopback Express.js Foundation
+## Proposed Phase 6 Plan — Desktop Developer Task Dispatch & Orchestration Integration
 
-**Goal:** Deliver the secure desktop shell and modular loopback-only Express.js backend wrapping the existing transport-independent `packages/core` engine (no premature editor/orchestration UI bloat yet — focus on clean foundation, security defaults, and live mock-mode connectivity).
+**Goal:** Safely connect the existing Phase 2 `AutonomousOrchestrator` and `AntigravityAdapter` to the desktop UI with explicit approval gates, live task-event streaming, and strict workspace isolation.
 
 ### Proposed Scope
-1. **Workspace Layout:** Add `apps/desktop/` (Electron main + preload + React/Vite/Tailwind renderer) and `packages/server/` (modular Express.js REST API + SSE live event stream). Keep `packages/core/`, `packages/providers/`, and `packages/shared/` unchanged and reused directly.
-2. **Electron Security Defaults:** `contextIsolation: true`, `sandbox: true`, `nodeIntegration: false`, strict CSP, restricted navigation/new-window, narrow validated `contextBridge` IPC exclusively for privileged desktop operations (native folder picker, `safeStorage` token encryption, app/window lifecycle, local Express auth-token handoff).
-3. **Loopback-Only Express.js Backend (`packages/server/`):**
-   - Binds strictly to `127.0.0.1` on an ephemeral/validated port (never `0.0.0.0` or `::`).
-   - Requires a cryptographically random per-launch bearer token issued by Electron main (unauthenticated requests return `401`).
-   - Strict `Origin` and `Host` validation blocking arbitrary browser origins / DNS rebinding (`403`).
-   - Zod-validated routes only: `/api/health`, `/api/providers/status`, `/api/architecture` (selectable Supervisors: ChatGPT, Gemini, Claude + fixed Antigravity Developer), `/api/runs` (mock mode in Phase 3), and `/api/events` (SSE stream).
-   - Zero unrestricted filesystem, raw credential, or arbitrary terminal routes.
-4. **Original Desktop Shell (React + Vite + Tailwind CSS):**
-   - Clean original dark theme by default (accessible contrast, keyboard navigation).
-   - Left navigation rail (Workspace, Agents, Plan, Automation, Approvals, Settings), status bar showing active mode (`MOCK` / `LIVE`) and active Supervisor / fixed Antigravity Developer, and settings preview showing provider status honestly (unvalidated Gemini/Claude marked unavailable).
-5. **Phase 3 Automated & Security Tests:**
-   - Express loopback bind check, `401` missing-token test, `403` bad-Origin/Host test, Zod `400` validation test, SSE streaming test.
-   - Electron security config assertions (`nodeIntegration: false`, `contextIsolation: true`, `sandbox: true`).
-   - Smoke launch verification on Windows 11 Build `26300`.
+1. **Desktop Task & Approval Bridge:**
+   - Wire the `Agent Control`, `Project Plan`, and `Approvals` pages to real `AutonomousOrchestrator` runs (replacing the Phase 3 `MOCK` timeline while keeping a clear Mock/Demo toggle if desired).
+   - Implement explicit user approval gates before dispatching any write task, running verification commands, or applying checkpoints.
+2. **Provider Tool Bridge & Streaming:**
+   - Stream real `TaskSpec`, `AgentMessage`, `VerificationResult`, `ReviewResult`, and Antigravity JSONL/ACP events over the authenticated `SseEventHub` to the desktop UI.
+   - Surface live changed files, read-only diffs, and test exit codes in real time.
+3. **Safe Cancellation & Workspace Isolation:**
+   - Expose process-tree cancellation (`cancelRun` / `killProcessTree`) from the desktop `Agent Control` bar.
+   - Enforce single active writer per workspace, non-`%TEMP%` workspace rules, `.env`/credential denial in Antigravity ephemeral settings, and strict pre-staged index protection on checkpoints.
+4. **Verification & Exit Gate:**
+   - Bounded live Phase 6 smoke test dispatching a real Supervisor-generated task to Antigravity from the desktop UI, reviewing real diffs, completing an automated correction cycle, and verifying safe cancellation.

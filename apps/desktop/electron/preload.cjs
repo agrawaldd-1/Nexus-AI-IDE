@@ -7,8 +7,8 @@ const { contextBridge, ipcRenderer } = require('electron');
 contextBridge.exposeInMainWorld('nexus', {
   getAppInfo: () => ipcRenderer.invoke('nexus:app-info'),
   getBackendStatus: () => ipcRenderer.invoke('nexus:backend-status'),
-  apiRequest: (method, path, body) =>
-    ipcRenderer.invoke('nexus:api-request', { method, path, body }),
+  apiRequest: (method, path, body, query) =>
+    ipcRenderer.invoke('nexus:api-request', { method, path, body, query }),
   getSettings: () => ipcRenderer.invoke('nexus:settings-get'),
   updateSettings: (patch) => ipcRenderer.invoke('nexus:settings-patch', patch),
   openDirectoryDialog: () => ipcRenderer.invoke('nexus:dialog-open-dir'),

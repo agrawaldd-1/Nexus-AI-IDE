@@ -122,3 +122,14 @@ When the modular Express.js REST API and SSE/Socket.IO streaming server are intr
 3. **Evidence Secret Exclusion:** `collectWorkspaceEvidence()` excludes all paths matching `isSecretPath()` from `git status`, `git diff`, and `fileSnippets`, and `createSafeLocalCheckpoint()` stages only explicitly validated non-secret files (never `git add -A`).
 4. **Authoritative Deterministic Verification Gate:** `AutonomousOrchestrator` refuses any Supervisor `PASS` verdict when a required deterministic check failed (`exitCode !== 0` or `timedOut`) or when `outOfScopeChangedFiles` is non-empty.
 5. **Residual Sandbox Limitation (Honest Record):** On Windows, Antigravity's built-in `write_file` tool still allows writes inside `%TEMP%` by design ("Workspace + temp dirs"), and folders outside the user profile remain readable inside the Windows AppContainer sandbox. Never store secrets in `%TEMP%` or world-readable shared directories.
+
+---
+
+## Phases 3–5 Security Hardening & Desktop Boundaries (2026-12-26)
+
+1. **Electron Isolation (`apps/desktop/electron/security/window-security.js`):** Enforced `nodeIntegration: false`, `contextIsolation: true`, `sandbox: true`, strict CSP (`script-src 'self'`), navigation/new-window blocking, and `assertTrustedIpcSender` on every IPC handler.
+2. **Main-Process Token Custody:** Loopback Express (`127.0.0.1`, ephemeral port) requires a per-launch `x-nexus-auth` token kept exclusively in the Electron main process (query-parameter tokens rejected `401`, bad Host/Origin rejected `403`).
+3. **Checkpoint & Evidence Hardening:** `createSafeLocalCheckpoint()` inspects `git diff --cached --name-only -z` and aborts if unrelated pre-staged user files exist; `collectWorkspaceEvidence()` uses NUL-delimited `git status --porcelain=v1 -z -uall` and fails closed on Git errors.
+4. **Workspace Path & Secret Guards:** `workspace-guard.js` + `file-ops.js` block path traversal, UNC/device paths, symlink/junction escapes, binary files, and sensitive files (`.env*`, `.pem`, `.key`, `id_rsa`, `.npmrc`) from AI context (`buildDiscussionContext`).
+5. **Untrusted AI Output Rendering:** `SafeMarkdown.jsx` uses pure React elements without `dangerouslySetInnerHTML`, and allows only `http:` / `https:` links. Discussion mode is strictly read-only.
+6. **Residual Execution Limitation:** Real `node --test` or developer-agent execution from the desktop UI remains disabled until Phase 6 isolation and approval gates are implemented.

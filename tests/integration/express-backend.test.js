@@ -133,4 +133,50 @@ describe('Express loopback backend security & API', () => {
     await new Promise((r) => setTimeout(r, 100));
     expect(srv.eventHub.clients.size).toBe(0);
   });
+
+  it('serves Phase 5 provider status, unavailable provider errors, and conversation CRUD routes', async () => {
+    const provRes = await fetch(`${srv.baseUrl}/api/providers`, {
+      headers: { 'x-nexus-auth': srv.authToken },
+    });
+    expect(provRes.status).toBe(200);
+    const provJson = await provRes.json();
+    expect(provJson.providers.map((p) => p.id)).toEqual(
+      expect.arrayContaining(['chatgpt', 'antigravity', 'gemini', 'claude']),
+    );
+
+    const badModels = await fetch(`${srv.baseUrl}/api/providers/gemini/models`, {
+      headers: { 'x-nexus-auth': srv.authToken },
+    });
+    expect(badModels.status).toBe(400);
+
+    const createConv = await fetch(`${srv.baseUrl}/api/conversations`, {
+      method: 'POST',
+      headers: { 'x-nexus-auth': srv.authToken, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ title: 'API Integration Chat', providerId: 'chatgpt' }),
+    });
+    expect(createConv.status).toBe(201);
+    const { conversation } = await createConv.json();
+    expect(conversation.id).toBeTruthy();
+
+    const listRes = await fetch(`${srv.baseUrl}/api/conversations`, {
+      headers: { 'x-nexus-auth': srv.authToken },
+    });
+    expect(listRes.status).toBe(200);
+    const listJson = await listRes.json();
+    expect(listJson.conversations.some((c) => c.id === conversation.id)).toBe(true);
+
+    const patchRes = await fetch(`${srv.baseUrl}/api/conversations/${conversation.id}`, {
+      method: 'PATCH',
+      headers: { 'x-nexus-auth': srv.authToken, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ title: 'Renamed API Chat' }),
+    });
+    expect(patchRes.status).toBe(200);
+    expect((await patchRes.json()).conversation.title).toBe('Renamed API Chat');
+
+    const delRes = await fetch(`${srv.baseUrl}/api/conversations/${conversation.id}`, {
+      method: 'DELETE',
+      headers: { 'x-nexus-auth': srv.authToken },
+    });
+    expect(delRes.status).toBe(200);
+  });
 });

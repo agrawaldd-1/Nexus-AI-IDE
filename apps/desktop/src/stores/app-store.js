@@ -16,7 +16,7 @@ export const useAppStore = create((set, get) => ({
     defaultSupervisor: 'chatgpt',
     fontSize: 13,
     compactMode: false,
-    showRightPanel: true,
+    showRightPanel: false,
   },
   isMaximized: false,
 
@@ -61,6 +61,12 @@ export const useAppStore = create((set, get) => ({
     set((state) => ({
       events: [evt, ...state.events].slice(0, 60),
     }));
+  },
+
+  async refreshProviders(includeUsage = false) {
+    const providerData = await desktopApi.getProvidersStatus(includeUsage);
+    set({ providers: providerData.providers ?? [] });
+    return providerData.providers ?? [];
   },
 
   async updateSettings(patch) {

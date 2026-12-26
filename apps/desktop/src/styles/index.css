@@ -1,13 +1,14 @@
 @import "tailwindcss";
 
 :root {
-  --nexus-bg: #10151E;
-  --nexus-panel: #171F2A;
-  --nexus-elevated: #202A38;
-  --nexus-border: #2A3648;
-  --nexus-accent: #36D2B2;
-  --nexus-text: #F1F5F9;
-  --nexus-muted: #94A3B8;
+  --nexus-bg: #0B1016;
+  --nexus-panel: #111821;
+  --nexus-elevated: #17212C;
+  --nexus-border: #1F2B38;
+  --nexus-accent: #20E3B2;
+  --nexus-accent-soft: rgba(32, 227, 178, 0.14);
+  --nexus-text: #E6EDF3;
+  --nexus-muted: #8B9BB0;
   --nexus-supervisor: #A78BFA;
   --nexus-developer: #2DD4BF;
   --nexus-warning: #F59E0B;
@@ -21,6 +22,7 @@
   --nexus-elevated: #E2E8F0;
   --nexus-border: #CBD5E1;
   --nexus-accent: #0F766E;
+  --nexus-accent-soft: rgba(15, 118, 110, 0.12);
   --nexus-text: #0F172A;
   --nexus-muted: #475569;
   --nexus-supervisor: #6D28D9;
@@ -35,6 +37,7 @@ body,
   font-family: 'Inter', 'Segoe UI', system-ui, -apple-system, sans-serif;
   background-color: var(--nexus-bg);
   color: var(--nexus-text);
+  -webkit-font-smoothing: antialiased;
 }
 
 code,
@@ -49,6 +52,24 @@ pre,
 
 .app-no-drag {
   -webkit-app-region: no-drag;
+}
+
+::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+  background: #233040;
+  border-radius: 4px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: #314258;
 }
 
 *:focus-visible {

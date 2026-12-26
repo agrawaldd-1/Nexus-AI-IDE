@@ -1,8 +1,10 @@
 import React, { useState } from 'react';
 import { useAppStore } from '../stores/app-store.js';
+import { ProvidersPage } from '../features/providers/ProvidersPage.jsx';
 
 export function SettingsPage() {
   const { settings, updateSettings, providers, backendStatus, appInfo } = useAppStore();
+  const [tab, setTab] = useState('providers');
   const [statusMsg, setStatusMsg] = useState(null);
 
   const handlePatch = async (patch) => {
@@ -16,8 +18,37 @@ export function SettingsPage() {
   };
 
   return (
-    <div className="mx-auto max-w-4xl space-y-5">
-      <section className="rounded-lg border border-[var(--nexus-border)] bg-[var(--nexus-panel)] p-4 space-y-4">
+    <div className="mx-auto max-w-5xl space-y-5">
+      <div className="flex items-center gap-2 border-b border-[var(--nexus-border)] pb-3">
+        <button
+          type="button"
+          onClick={() => setTab('providers')}
+          className={`rounded px-3 py-1.5 text-xs font-medium ${
+            tab === 'providers'
+              ? 'bg-[var(--nexus-accent)] text-[#0A1017]'
+              : 'bg-[var(--nexus-panel)] text-[var(--nexus-muted)] hover:text-[#F1F5F9]'
+          }`}
+        >
+          AI Providers &amp; Supervisor
+        </button>
+        <button
+          type="button"
+          onClick={() => setTab('general')}
+          className={`rounded px-3 py-1.5 text-xs font-medium ${
+            tab === 'general'
+              ? 'bg-[var(--nexus-accent)] text-[#0A1017]'
+              : 'bg-[var(--nexus-panel)] text-[var(--nexus-muted)] hover:text-[#F1F5F9]'
+          }`}
+        >
+          General &amp; System
+        </button>
+      </div>
+
+      {tab === 'providers' ? (
+        <ProvidersPage />
+      ) : (
+        <>
+          <section className="rounded-lg border border-[var(--nexus-border)] bg-[var(--nexus-panel)] p-4 space-y-4">
         <h1 className="text-sm font-semibold">Application Settings</h1>
 
         <div className="grid gap-4 sm:grid-cols-2">
@@ -86,11 +117,13 @@ export function SettingsPage() {
               <span>
                 {p.name} <span className="text-[var(--nexus-muted)]">({p.role})</span>
               </span>
-              <span className="font-mono capitalize">{p.connectionStatus}</span>
+              <span className="font-mono capitalize">{p.connectionStatus ?? p.status}</span>
             </div>
           ))}
         </div>
       </section>
+        </>
+      )}
     </div>
   );
 }

@@ -1,5 +1,10 @@
 import express from 'express';
 import {
+  CreateConversationSchema,
+  SendMessageSchema,
+  UpdateConversationSchema,
+} from './schemas/api-schemas.js';
+import {
   createAuthMiddleware,
   createHostGuard,
   createOriginGuard,
@@ -29,6 +34,8 @@ export function createApp(opts) {
     eventHub,
     providerDeps: opts.providerDeps,
     stateStore: opts.stateStore,
+    workspaceService: opts.workspaceService,
+    conversationStore: opts.conversationStore,
   });
 
   app.disable('x-powered-by');
@@ -49,19 +56,160 @@ export function createApp(opts) {
     res.json({
       name: 'Nexus AI IDE',
       version: opts.appVersion ?? '0.2.0',
-      phase: 'phase-3',
+      phase: 'phase-5',
       capabilities: {
         mockRuns: true,
-        liveWorkspaceEditor: false,
-        liveChat: false,
+        liveWorkspaceEditor: true,
+        liveChat: true,
         liveDeveloperExecution: false,
       },
     });
   });
 
-  app.get('/api/providers/status', async (_req, res, next) => {
+  app.get('/api/providers/status', async (req, res, next) => {
     try {
-      res.json(await services.getProvidersStatus());
+      const includeAgyUsage = req.query?.includeUsage === 'true';
+      res.json(await services.getProvidersStatus({ includeAgyUsage }));
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  app.get('/api/providers', async (req, res, next) => {
+    try {
+      const includeAgyUsage = req.query?.includeUsage === 'true';
+      res.json(await services.getProvidersStatus({ includeAgyUsage }));
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  app.get('/api/providers/:providerId/models', async (req, res, next) => {
+    try {
+      const models = await services.providerManager.listModels(req.params.providerId);
+      res.json({ providerId: req.params.providerId, models });
+    } catch (err) {
+      if (err?.code === 'provider_unavailable' || err?.code === 'model_discovery_unsupported') {
+        err.status = 400;
+      } else if (err?.httpStatus) {
+        err.status = err.httpStatus;
+      }
+      next(err);
+    }
+  });
+
+  app.post('/api/providers/:providerId/connect', async (req, res, next) => {
+    try {
+      const result = await services.providerManager.connectProvider(req.params.providerId);
+      const updated = await services.getProvidersStatus();
+      eventHub.publish('PROVIDER_STATUS_CHANGED', { providerId: req.params.providerId });
+      res.json({ result, ...updated });
+    } catch (err) {
+      if (err?.code === 'provider_unavailable') err.status = 400;
+      next(err);
+    }
+  });
+
+  app.post('/api/providers/:providerId/disconnect', async (req, res, next) => {
+    try {
+      const result = await services.providerManager.disconnectProvider(req.params.providerId);
+      const updated = await services.getProvidersStatus();
+      eventHub.publish('PROVIDER_STATUS_CHANGED', { providerId: req.params.providerId });
+      res.json({ result, ...updated });
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  app.get('/api/conversations', (req, res) => {
+    const workspaceId = typeof req.query?.workspaceId === 'string' ? req.query.workspaceId : undefined;
+    const search = typeof req.query?.search === 'string' ? req.query.search : undefined;
+    res.json({
+      conversations: services.conversationStore.listConversations({ workspaceId, search }),
+    });
+  });
+
+  app.post('/api/conversations', (req, res, next) => {
+    try {
+      const data = CreateConversationSchema.parse(req.body ?? {});
+      const created = services.conversationStore.createConversation(data);
+      res.status(201).json({ conversation: created });
+    } catch (err) {
+      if (err?.name === 'ZodError') {
+        err.status = 400;
+        err.code = 'invalid_conversation_payload';
+      }
+      next(err);
+    }
+  });
+
+  app.get('/api/conversations/:id', (req, res) => {
+    const conv = services.conversationStore.getConversation(req.params.id);
+    if (!conv) {
+      res.status(404).json({ error: { code: 'not_found', message: 'Conversation not found.' } });
+      return;
+    }
+    res.json({ conversation: conv });
+  });
+
+  app.patch('/api/conversations/:id', (req, res, next) => {
+    try {
+      const patch = UpdateConversationSchema.parse(req.body ?? {});
+      if (patch.providerId && patch.providerId !== 'chatgpt' && patch.providerId !== 'mock') {
+        const err = new Error(`Provider "${patch.providerId}" is unavailable.`);
+        err.status = 400;
+        err.code = 'provider_unavailable';
+        throw err;
+      }
+      const updated = services.conversationStore.updateConversation(req.params.id, patch);
+      if (!updated) {
+        res.status(404).json({ error: { code: 'not_found', message: 'Conversation not found.' } });
+        return;
+      }
+      res.json({ conversation: updated });
+    } catch (err) {
+      if (err?.name === 'ZodError') {
+        err.status = 400;
+        err.code = 'invalid_conversation_patch';
+      }
+      next(err);
+    }
+  });
+
+  app.delete('/api/conversations/:id', (req, res) => {
+    const deleted = services.conversationStore.deleteConversation(req.params.id);
+    if (!deleted) {
+      res.status(404).json({ error: { code: 'not_found', message: 'Conversation not found.' } });
+      return;
+    }
+    res.json({ deleted: true });
+  });
+
+  app.post('/api/conversations/:id/messages', async (req, res, next) => {
+    try {
+      const body = SendMessageSchema.parse(req.body ?? {});
+      const out = await services.chatService.sendMessage({
+        conversationId: req.params.id,
+        ...body,
+      });
+      res.status(202).json(out);
+    } catch (err) {
+      if (err?.name === 'ZodError') {
+        err.status = 400;
+        err.code = 'invalid_message_payload';
+      } else if (err?.code === 'context_too_large' || err?.code === 'attachment_unsupported' || err?.code === 'attachment_too_large' || err?.code === 'provider_unavailable') {
+        err.status = 400;
+      } else if (err?.code === 'workspace_boundary_violation') {
+        err.status = 403;
+      }
+      next(err);
+    }
+  });
+
+  app.post('/api/chat/runs/:runId/cancel', async (req, res, next) => {
+    try {
+      const out = await services.chatService.cancelRun(req.params.runId);
+      res.json(out);
     } catch (err) {
       next(err);
     }

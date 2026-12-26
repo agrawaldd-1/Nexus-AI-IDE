@@ -13,8 +13,28 @@ export const desktopApi = {
   isAvailable: () => typeof window !== 'undefined' && Boolean(window.nexus),
   getAppInfo: () => getBridge().getAppInfo(),
   getBackendStatus: () => getBridge().getBackendStatus(),
-  apiRequest: (method, path, body) => getBridge().apiRequest(method, path, body),
-  getProvidersStatus: () => getBridge().apiRequest('GET', '/api/providers/status'),
+  apiRequest: (method, path, body, query) => getBridge().apiRequest(method, path, body, query),
+  getProvidersStatus: (includeUsage = false) =>
+    getBridge().apiRequest('GET', '/api/providers', undefined, includeUsage ? { includeUsage: 'true' } : undefined),
+  listProviderModels: (providerId) =>
+    getBridge().apiRequest('GET', `/api/providers/${encodeURIComponent(providerId)}/models`),
+  connectProvider: (providerId) =>
+    getBridge().apiRequest('POST', `/api/providers/${encodeURIComponent(providerId)}/connect`),
+  disconnectProvider: (providerId) =>
+    getBridge().apiRequest('POST', `/api/providers/${encodeURIComponent(providerId)}/disconnect`),
+
+  // Phase 5 Conversations & Streaming Discussion
+  listConversations: (query) => getBridge().apiRequest('GET', '/api/conversations', undefined, query),
+  createConversation: (payload) => getBridge().apiRequest('POST', '/api/conversations', payload),
+  getConversation: (id) => getBridge().apiRequest('GET', `/api/conversations/${encodeURIComponent(id)}`),
+  updateConversation: (id, patch) =>
+    getBridge().apiRequest('PATCH', `/api/conversations/${encodeURIComponent(id)}`, patch),
+  deleteConversation: (id) =>
+    getBridge().apiRequest('DELETE', `/api/conversations/${encodeURIComponent(id)}`),
+  sendChatMessage: (conversationId, payload) =>
+    getBridge().apiRequest('POST', `/api/conversations/${encodeURIComponent(conversationId)}/messages`, payload),
+  cancelChatRun: (runId) =>
+    getBridge().apiRequest('POST', `/api/chat/runs/${encodeURIComponent(runId)}/cancel`),
   getArchitecture: () => getBridge().apiRequest('GET', '/api/architecture'),
   getRuns: () => getBridge().apiRequest('GET', '/api/runs'),
   triggerMockRun: () => getBridge().apiRequest('POST', '/api/runs/mock'),

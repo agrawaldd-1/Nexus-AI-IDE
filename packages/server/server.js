@@ -20,6 +20,8 @@ export async function startServer(opts = {}) {
     allowedOrigins: opts.allowedOrigins ?? [],
     providerDeps: opts.providerDeps,
     stateStore: opts.stateStore,
+    workspaceService: opts.workspaceService,
+    conversationStore: opts.conversationStore,
     appVersion: opts.appVersion,
   });
 
@@ -37,6 +39,7 @@ export async function startServer(opts = {}) {
   const baseUrl = `http://127.0.0.1:${addr.port}`;
 
   async function stop() {
+    await services.chatService?.cancelAll?.();
     eventHub.closeAll();
     await new Promise((resolve) => {
       server.close(() => resolve());

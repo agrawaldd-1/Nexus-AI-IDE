@@ -1,19 +1,27 @@
-import { ChatGPTAdapter } from '../../providers/chatgpt/index.js';
-import { AntigravityAdapter } from '../../providers/antigravity/index.js';
+import { ProviderManager } from '../../providers/manager.js';
+import { ConversationStore } from '../../core/chat/conversation-store.js';
+import { ChatService } from '../../core/chat/chat-service.js';
 import { SettingsPatchSchema } from '../schemas/api-schemas.js';
 
 /**
- * Create the core backend service container for Phase 3.
- * Uses safe read-only provider detection and deterministic mock runs.
+ * Create the core backend service container for Phase 3-5.
  * @param {object} [opts]
  * @param {import('./event-hub.js').SseEventHub} opts.eventHub
- * @param {object} [opts.initialSettings]
  * @param {object} [opts.providerDeps]
+ * @param {object} [opts.stateStore]
+ * @param {object} [opts.workspaceService]
+ * @param {object} [opts.conversationStore]
  */
 export function createBackendServices(opts) {
-  const { eventHub, providerDeps = {}, stateStore } = opts;
-  const chatgpt = providerDeps.chatgpt ?? new ChatGPTAdapter();
-  const antigravity = providerDeps.antigravity ?? new AntigravityAdapter();
+  const { eventHub, providerDeps = {}, stateStore, workspaceService } = opts;
+  const providerManager = new ProviderManager(providerDeps);
+  const conversationStore = opts.conversationStore ?? new ConversationStore();
+  const chatService = new ChatService({
+    providerManager,
+    conversationStore,
+    eventHub,
+    workspaceService,
+  });
 
   let settings = {
     theme: 'dark',
@@ -56,67 +64,9 @@ export function createBackendServices(opts) {
     },
   ];
 
-  async function getProvidersStatus() {
-    const chatgptStatus = await chatgpt.getConnectionStatus().catch(() => 'error');
-    const agyStatus = await antigravity.getConnectionStatus().catch(() => 'unavailable');
-    let agyVersion = null;
-    if (agyStatus !== 'unavailable' && antigravity.version) {
-      agyVersion = antigravity.version;
-    }
-
-    return {
-      providers: [
-        {
-          id: 'chatgpt',
-          name: 'ChatGPT',
-          role: 'selectable_supervisor',
-          connectionStatus: chatgptStatus,
-          available: chatgptStatus === 'connected',
-          capabilities: chatgpt.capabilities(),
-          usage: { status: 'unknown', manageUrl: 'https://chatgpt.com/settings/usage' },
-        },
-        {
-          id: 'gemini',
-          name: 'Google Gemini',
-          role: 'selectable_supervisor',
-          connectionStatus: 'unavailable',
-          available: false,
-          reason: 'Deferred to Phase 9; requires official authorized integration.',
-          capabilities: {
-            provider: 'gemini',
-            roles: ['supervisor', 'reviewer'],
-            streaming: false,
-            readOnlyMode: true,
-          },
-          usage: { status: 'unavailable' },
-        },
-        {
-          id: 'claude',
-          name: 'Claude',
-          role: 'selectable_supervisor',
-          connectionStatus: 'unavailable',
-          available: false,
-          reason: 'Deferred to Phase 13; requires official Anthropic API or permitted Claude Code.',
-          capabilities: {
-            provider: 'claude',
-            roles: ['supervisor', 'reviewer'],
-            streaming: false,
-            readOnlyMode: true,
-          },
-          usage: { status: 'unavailable' },
-        },
-        {
-          id: 'antigravity',
-          name: 'Google Antigravity',
-          role: 'fixed_developer',
-          connectionStatus: agyStatus,
-          available: agyStatus === 'connected',
-          version: agyVersion,
-          capabilities: antigravity.capabilities(),
-          usage: { status: 'available_via_cli', note: 'Tracked via official agy usage --json' },
-        },
-      ],
-    };
+  async function getProvidersStatus(queryOpts = {}) {
+    const providers = await providerManager.getAllProviderStatuses(queryOpts);
+    return { providers };
   }
 
   function getArchitecture() {
@@ -177,6 +127,9 @@ export function createBackendServices(opts) {
   }
 
   return {
+    providerManager,
+    conversationStore,
+    chatService,
     getProvidersStatus,
     getArchitecture,
     getSettings,

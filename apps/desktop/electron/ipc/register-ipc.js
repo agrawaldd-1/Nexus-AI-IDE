@@ -20,6 +20,7 @@ const ApiRequestSchema = z.object({
   method: z.enum(['GET', 'POST', 'PATCH', 'DELETE']),
   path: z.string().regex(/^\/api\/[a-zA-Z0-9/_-]+$/),
   body: z.unknown().optional(),
+  query: z.record(z.string(), z.string().max(200)).optional(),
 });
 
 const WindowControlSchema = z.object({
@@ -192,11 +193,16 @@ export function registerIpcHandlers({
   ipcMain.handle('nexus:api-request', async (event, rawInput) => {
     verify(event);
     const parsed = ApiRequestSchema.parse(rawInput);
+    let reqPath = parsed.path;
+    if (parsed.query && Object.keys(parsed.query).length > 0) {
+      const qs = new URLSearchParams(parsed.query).toString();
+      reqPath = `${reqPath}?${qs}`;
+    }
     return callBackend({
       baseUrl: backend.baseUrl,
       authToken: backend.authToken,
       method: parsed.method,
-      reqPath: parsed.path,
+      reqPath,
       body: parsed.body,
     });
   });
