@@ -1,0 +1,22 @@
+{
+  "name": "nexus-ai-ide",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Local-first, subscription-powered multi-agent AI IDE — Phase 1 Subscription Integration POC",
+  "engines": {
+    "node": ">=22.12.0"
+  },
+  "scripts": {
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "poc:smoke": "node tools/poc/phase1-smoke.js"
+  },
+  "dependencies": {
+    "jose": "^6.1.3",
+    "zod": "^4.1.12"
+  },
+  "devDependencies": {
+    "vitest": "^4.0.10"
+  }
+}
