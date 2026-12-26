@@ -1,0 +1,57 @@
+@import "tailwindcss";
+
+:root {
+  --nexus-bg: #10151E;
+  --nexus-panel: #171F2A;
+  --nexus-elevated: #202A38;
+  --nexus-border: #2A3648;
+  --nexus-accent: #36D2B2;
+  --nexus-text: #F1F5F9;
+  --nexus-muted: #94A3B8;
+  --nexus-supervisor: #A78BFA;
+  --nexus-developer: #2DD4BF;
+  --nexus-warning: #F59E0B;
+  --nexus-error: #EF4444;
+  --nexus-success: #10B981;
+}
+
+.theme-light {
+  --nexus-bg: #F1F5F9;
+  --nexus-panel: #FFFFFF;
+  --nexus-elevated: #E2E8F0;
+  --nexus-border: #CBD5E1;
+  --nexus-accent: #0F766E;
+  --nexus-text: #0F172A;
+  --nexus-muted: #475569;
+  --nexus-supervisor: #6D28D9;
+  --nexus-developer: #0D9488;
+}
+
+html,
+body,
+#root {
+  height: 100%;
+  margin: 0;
+  font-family: 'Inter', 'Segoe UI', system-ui, -apple-system, sans-serif;
+  background-color: var(--nexus-bg);
+  color: var(--nexus-text);
+}
+
+code,
+pre,
+.font-mono {
+  font-family: 'JetBrains Mono', 'Cascadia Code', 'Consolas', monospace;
+}
+
+.app-drag {
+  -webkit-app-region: drag;
+}
+
+.app-no-drag {
+  -webkit-app-region: no-drag;
+}
+
+*:focus-visible {
+  outline: 2px solid var(--nexus-accent);
+  outline-offset: 2px;
+}
