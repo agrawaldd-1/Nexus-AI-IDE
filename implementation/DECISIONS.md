@@ -96,3 +96,25 @@ All Phase 0 decisions recorded on **2026-12-26**.
   3. Enforce an authoritative deterministic verification gate in `AutonomousOrchestrator`: if any `required: true` verification check fails or `outOfScopeChangedFiles` is non-empty, `PASS` is overridden/blocked.
   4. Persist redacted run events, agent messages, verification results, and reviews to an append-only JSONL journal (`run-journal.jsonl`) with atomic `project-state.json` snapshots; on restart, reconcile in-flight states to `BLOCKED` (`recoveryRequired: true`) so write tasks are never duplicated automatically.
 - **Consequences:** Clean task-scoped review evidence, zero accidental secret staging, and fail-closed crash recovery — proven live in Phase 2 Run 2 (`PROJECT_COMPLETE`).
+
+
+## ADR-013: Main-Process Token Custody & Narrow Preload Bridge
+- **Date:** 2026-12-26 | **Status:** Accepted
+- **Context:** Phase 3 introduced the loopback Express backend (`127.0.0.1`) with per-launch bearer authorization (`x-nexus-auth`).
+- **Decision:** Keep the `x-nexus-auth` token strictly inside the Electron main process. Renderer code invokes named `window.nexus` preload methods (`apiRequest`, `workspace*`, `fs*`, `git*`), which are Zod-validated in `register-ipc.js` and forwarded by the main process. SSE events are bridged from main to renderer over `nexus:event`.
+- **Consequences:** Renderer XSS or untrusted Markdown cannot exfiltrate or reuse the backend bearer token directly.
+
+
+## ADR-014: Local-Only Monaco Workers & Pure React SafeMarkdown
+- **Date:** 2026-12-26 | **Status:** Accepted
+- **Context:** Phase 4 required Monaco Editor and Phase 5 required Markdown rendering of untrusted AI responses under a strict CSP (`script-src 'self'`).
+- **Decision:** Bundle Monaco language/editor workers locally via Vite `?worker` imports (`monaco-workers.js`) with zero CDN scripts. Render AI Markdown in `SafeMarkdown.jsx` using pure React elements (no `dangerouslySetInnerHTML`, no raw HTML execution, only `http:`/`https:` links).
+- **Consequences:** Strict CSP remains intact without `unsafe-eval` or remote script origins.
+
+
+## ADR-015: Versioned JSON Local Persistence Prepared for SQLite Migration
+- **Date:** 2026-12-26 | **Status:** Accepted
+- **Context:** Phases 4–5 needed persistent workspace state, tab layout, and multi-turn AI conversations before the full SQLite database schema phase.
+- **Decision:** Persist versioned JSON stores (`%LOCALAPPDATA%\NexusAIIDE\app-state\state.json` and `%LOCALAPPDATA%\NexusAIIDE\conversations\conversations.json`) via atomic temp-file renames, corruption backup recovery, and startup reconciliation of interrupted `streaming` messages. Keep provider DPAPI credentials isolated in `%LOCALAPPDATA%\NexusAIIDE\poc-auth\`.
+- **Consequences:** Crash-safe local persistence today with clean service boundaries (`AppStateStore`, `ConversationStore`) ready for SQLite in Phase 7.
+
