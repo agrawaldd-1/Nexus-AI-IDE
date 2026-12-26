@@ -1,6 +1,7 @@
 import crypto from 'node:crypto';
+import path from 'node:path';
 import { spawn } from 'node:child_process';
-import { UnsupportedCapabilityError } from '../../shared/errors.js';
+import { ProviderError, UnsupportedCapabilityError } from '../../shared/errors.js';
 import { TASK_CONTRACT_VERSION, VerificationResultSchema } from '../../shared/schemas/tasks.js';
 import { redactSensitiveText } from '../../shared/security/redaction.js';
 import {
@@ -8,27 +9,54 @@ import {
   isSecretPath,
   resolvePathInWorkspace,
 } from '../../shared/security/workspace-guard.js';
+import { killProcessTree } from '../../providers/antigravity/process-runner.js';
+import { discoverTrustedNodeRuntime } from './node-runtime.js';
 
 const MAX_EXCERPT_BYTES = 16_384;
+const activeVerificationPids = new Set();
+
+export function getActiveVerificationPids() {
+  return [...activeVerificationPids];
+}
+
+export async function cancelAllVerifications() {
+  const results = [];
+  for (const pid of [...activeVerificationPids]) {
+    results.push(await killProcessTree(pid));
+    activeVerificationPids.delete(pid);
+  }
+  return results;
+}
 
 /**
- * Resolve an allowlisted verification command into an explicit executable + argv array.
+ * Resolve an allowlisted verification command into an explicit executable + isolated argv array.
  * Zero arbitrary shell interpolation is permitted.
- * @param {string} commandId
- * @param {object} opts
- * @param {string} opts.workspaceRoot
- * @param {string} [opts.targetFile]
  */
-export function resolveApprovedCommand(commandId, { workspaceRoot, targetFile }) {
+export function resolveApprovedCommand(commandId, { workspaceRoot, targetFile, nodeRuntime }) {
   const safeRoot = canonicalizeWorkspaceRoot(workspaceRoot);
+  const runtime = nodeRuntime ?? discoverTrustedNodeRuntime();
+
+  if (!runtime.supportsPermissionModel) {
+    throw new ProviderError(
+      `Node.js ${runtime.version} lacks --permission isolation. Upgrade Node.js to >= 22.`,
+      { provider: 'verification', code: 'verification_isolation_unavailable' },
+    );
+  }
+
+  const isolationFlags = [
+    '--permission',
+    `--allow-fs-read=${safeRoot}`,
+    `--allow-fs-write=${safeRoot}`,
+  ];
 
   switch (commandId) {
     case 'node-test':
       return {
-        exe: process.execPath,
-        args: ['--test'],
-        display: 'node --test',
+        exe: runtime.exe,
+        args: [...isolationFlags, '--test', '--test-isolation=none'],
+        display: 'node --permission --test --test-isolation=none',
         cwd: safeRoot,
+        runtimeVersion: runtime.version,
       };
     case 'node-test-file': {
       if (!targetFile) {
@@ -45,10 +73,11 @@ export function resolveApprovedCommand(commandId, { workspaceRoot, targetFile })
       }
       const safeFile = resolvePathInWorkspace(safeRoot, targetFile);
       return {
-        exe: process.execPath,
-        args: ['--test', safeFile],
-        display: `node --test ${targetFile}`,
+        exe: runtime.exe,
+        args: [...isolationFlags, '--test', '--test-isolation=none', safeFile],
+        display: `node --permission --test --test-isolation=none ${targetFile}`,
         cwd: safeRoot,
+        runtimeVersion: runtime.version,
       };
     }
     case 'node-syntax-check': {
@@ -66,10 +95,11 @@ export function resolveApprovedCommand(commandId, { workspaceRoot, targetFile })
       }
       const safeFile = resolvePathInWorkspace(safeRoot, targetFile);
       return {
-        exe: process.execPath,
-        args: ['--check', safeFile],
-        display: `node --check ${targetFile}`,
+        exe: runtime.exe,
+        args: [...isolationFlags, '--check', safeFile],
+        display: `node --permission --check ${targetFile}`,
         cwd: safeRoot,
+        runtimeVersion: runtime.version,
       };
     }
     default:
@@ -86,10 +116,17 @@ export const APPROVED_COMMAND_IDS = Object.freeze([
   'node-syntax-check',
 ]);
 
+function buildMinimalIsolatedEnv(exePath) {
+  return {
+    PATH: path.dirname(exePath),
+    ...(process.env.SystemRoot ? { SystemRoot: process.env.SystemRoot } : {}),
+    NODE_NO_WARNINGS: '1',
+  };
+}
+
 /**
- * Execute an approved deterministic verification command directly (`shell: false`)
- * and return a validated, redacted VerificationResult.
- * @param {object} params
+ * Execute an approved deterministic verification command in an isolated Node.js --permission boundary
+ * (`shell: false`, stripped env, process-tree tracked) and return a validated, redacted VerificationResult.
  */
 export async function runApprovedVerification({
   commandId,
@@ -98,6 +135,7 @@ export async function runApprovedVerification({
   taskId = 'poc-task',
   runId = 'poc-run',
   timeoutMs = 60_000,
+  abortSignal,
 }) {
   const cmd = resolveApprovedCommand(commandId, { workspaceRoot, targetFile });
   const startedAt = Date.now();
@@ -106,20 +144,59 @@ export async function runApprovedVerification({
     let stdout = '';
     let stderr = '';
     let timedOut = false;
+    let canceled = false;
     let settled = false;
+    let terminationVerified = true;
 
     const child = spawn(cmd.exe, cmd.args, {
       cwd: cmd.cwd,
+      env: buildMinimalIsolatedEnv(cmd.exe),
       shell: false,
       windowsHide: true,
       stdio: ['ignore', 'pipe', 'pipe'],
     });
 
-    const timer = setTimeout(() => {
-      if (!settled) {
-        timedOut = true;
-        child.kill();
+    if (child.pid) {
+      activeVerificationPids.add(child.pid);
+    }
+
+    const terminateTree = async (reasonFlag) => {
+      if (settled) return;
+      if (reasonFlag === 'timeout') timedOut = true;
+      if (reasonFlag === 'cancel') canceled = true;
+      if (child.pid) {
+        const res = await killProcessTree(child.pid);
+        terminationVerified = res.terminationVerified;
+        activeVerificationPids.delete(child.pid);
       }
+      if (!settled) {
+        settled = true;
+        clearTimeout(timer);
+        abortSignal?.removeEventListener('abort', onAbort);
+        resolve({
+          exitCode: null,
+          timedOut,
+          canceled,
+          terminationVerified,
+          stdout,
+          stderr,
+        });
+      }
+    };
+
+    const onAbort = () => {
+      void terminateTree('cancel');
+    };
+    if (abortSignal) {
+      if (abortSignal.aborted) {
+        void terminateTree('cancel');
+        return;
+      }
+      abortSignal.addEventListener('abort', onAbort, { once: true });
+    }
+
+    const timer = setTimeout(() => {
+      void terminateTree('timeout');
     }, timeoutMs);
 
     child.stdout.on('data', (chunk) => {
@@ -133,20 +210,45 @@ export async function runApprovedVerification({
       }
     });
     child.on('error', (err) => {
+      if (child.pid) activeVerificationPids.delete(child.pid);
       if (!settled) {
         settled = true;
         clearTimeout(timer);
-        resolve({ exitCode: null, timedOut: false, stdout, stderr: `${stderr}\n${err.message}` });
+        abortSignal?.removeEventListener('abort', onAbort);
+        resolve({
+          exitCode: null,
+          timedOut: false,
+          canceled: false,
+          terminationVerified: true,
+          stdout,
+          stderr: `${stderr}\n${err.message}`,
+        });
       }
     });
     child.on('close', (code) => {
+      if (child.pid) activeVerificationPids.delete(child.pid);
       if (!settled) {
         settled = true;
         clearTimeout(timer);
-        resolve({ exitCode: code, timedOut, stdout, stderr });
+        abortSignal?.removeEventListener('abort', onAbort);
+        resolve({
+          exitCode: code,
+          timedOut,
+          canceled,
+          terminationVerified,
+          stdout,
+          stderr,
+        });
       }
     });
   });
+
+  if (outcome.canceled && !outcome.terminationVerified) {
+    throw new ProviderError(
+      'Verification process-tree termination could not be verified. Run marked blocked.',
+      { provider: 'verification', code: 'termination_unverified' },
+    );
+  }
 
   const durationMs = Date.now() - startedAt;
   const stdoutExcerpt = redactSensitiveText(outcome.stdout.slice(0, MAX_EXCERPT_BYTES));
@@ -161,7 +263,7 @@ export async function runApprovedVerification({
     commandDisplay: cmd.display,
     cwd: cmd.cwd,
     exitCode: outcome.exitCode,
-    passed: outcome.exitCode === 0 && !outcome.timedOut,
+    passed: outcome.exitCode === 0 && !outcome.timedOut && !outcome.canceled,
     timedOut: outcome.timedOut,
     durationMs,
     stdoutExcerpt,

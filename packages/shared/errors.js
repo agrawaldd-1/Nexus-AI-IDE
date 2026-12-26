@@ -116,3 +116,9 @@ export class TransientNetworkError extends ProviderError {
     super(message, { code: 'transient_network_error', retryable: true, ...opts });
   }
 }
+
+export class PermissionDeniedError extends ProviderError {
+  constructor(message, opts = {}) {
+    super(message, { code: 'permission_denied', httpStatus: 403, retryable: false, ...opts });
+  }
+}

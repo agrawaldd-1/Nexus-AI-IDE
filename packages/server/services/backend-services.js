@@ -1,6 +1,8 @@
 import { ProviderManager } from '../../providers/manager.js';
 import { ConversationStore } from '../../core/chat/conversation-store.js';
 import { ChatService } from '../../core/chat/chat-service.js';
+import { ApprovalService } from '../../core/permissions/approval-service.js';
+import { DesktopTaskService } from '../../core/orchestrator/desktop-task-service.js';
 import { SettingsPatchSchema } from '../schemas/api-schemas.js';
 
 /**
@@ -22,6 +24,16 @@ export function createBackendServices(opts) {
     eventHub,
     workspaceService,
   });
+  const approvalService = opts.approvalService ?? new ApprovalService({ eventHub });
+  const desktopTaskService =
+    opts.desktopTaskService ??
+    new DesktopTaskService({
+      providerManager,
+      approvalService,
+      eventHub,
+      workspaceService,
+      runsDir: opts.runsDir,
+    });
 
   let settings = {
     theme: 'dark',
@@ -109,9 +121,11 @@ export function createBackendServices(opts) {
   }
 
   function getRuns() {
+    const liveRuns = desktopTaskService.listRuns();
     return {
-      isMock: true,
-      note: 'Deterministic mock runs only; live execution from desktop UI is disabled in Phase 3.',
+      isMock: liveRuns.length === 0,
+      liveRuns,
+      mockRuns,
       runs: mockRuns,
     };
   }
@@ -130,6 +144,8 @@ export function createBackendServices(opts) {
     providerManager,
     conversationStore,
     chatService,
+    approvalService,
+    desktopTaskService,
     getProvidersStatus,
     getArchitecture,
     getSettings,

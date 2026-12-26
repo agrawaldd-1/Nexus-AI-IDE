@@ -193,6 +193,18 @@ export function registerIpcHandlers({
   ipcMain.handle('nexus:api-request', async (event, rawInput) => {
     verify(event);
     const parsed = ApiRequestSchema.parse(rawInput);
+    // Block sensitive execution, verification, cancellation, and approval resolution via generic bridge.
+    if (
+      /^\/api\/(tasks\/[^/]+\/start|runs\/[^/]+\/(verify|review|cancel|checkpoint)|approvals\/[^/]+\/resolve)/.test(
+        parsed.path,
+      )
+    ) {
+      const err = new Error(
+        'Sensitive execution and approval operations require dedicated privileged IPC channels.',
+      );
+      err.code = 'privileged_ipc_required';
+      throw err;
+    }
     let reqPath = parsed.path;
     if (parsed.query && Object.keys(parsed.query).length > 0) {
       const qs = new URLSearchParams(parsed.query).toString();
@@ -415,5 +427,69 @@ export function registerIpcHandlers({
     const { relPath } = GitDiffSchema.parse(rawInput);
     const root = workspaceService.requireActiveRoot();
     return getReadOnlyFileDiff(root, relPath);
+  });
+
+  // Phase 6: Privileged task, approval, verification, review & cancellation channels
+  const ResolveApprovalSchema = z.object({
+    approvalId: z.string().min(1),
+    decision: z.enum(['approve', 'deny']),
+  });
+  const TaskStartIpcSchema = z.object({
+    taskId: z.string().min(1),
+    approvalId: z.string().min(1),
+    supervisorId: z.enum(['chatgpt', 'gemini', 'claude']).default('chatgpt'),
+  });
+  const RunVerifyIpcSchema = z.object({
+    runId: z.string().min(1),
+    approvalId: z.string().min(1),
+  });
+  const RunIdIpcSchema = z.object({ runId: z.string().min(1) });
+
+  ipcMain.handle('nexus:approval-resolve', async (event, rawInput) => {
+    verify(event);
+    const { approvalId, decision } = ResolveApprovalSchema.parse(rawInput);
+    return backend.services.approvalService.resolveApproval(approvalId, {
+      decision,
+      privilegedCaller: true,
+    });
+  });
+
+  ipcMain.handle('nexus:task-start', async (event, rawInput) => {
+    verify(event);
+    const { taskId, approvalId, supervisorId } = TaskStartIpcSchema.parse(rawInput);
+    const active = workspaceService.activeWorkspace;
+    if (!active) {
+      throw new Error('No active workspace open.');
+    }
+    return backend.services.desktopTaskService.startAuthorizedTask({
+      taskId,
+      approvalId,
+      workspaceId: active.id,
+      supervisorId,
+    });
+  });
+
+  ipcMain.handle('nexus:run-verify', async (event, rawInput) => {
+    verify(event);
+    const { runId, approvalId } = RunVerifyIpcSchema.parse(rawInput);
+    return backend.services.desktopTaskService.executeVerification({ runId, approvalId });
+  });
+
+  ipcMain.handle('nexus:run-review', async (event, rawInput) => {
+    verify(event);
+    const { runId } = RunIdIpcSchema.parse(rawInput);
+    return backend.services.desktopTaskService.runSupervisorReview({ runId });
+  });
+
+  ipcMain.handle('nexus:run-cancel', async (event, rawInput) => {
+    verify(event);
+    const { runId } = RunIdIpcSchema.parse(rawInput);
+    return backend.services.desktopTaskService.cancelRun(runId);
+  });
+
+  ipcMain.handle('nexus:run-checkpoint', async (event, rawInput) => {
+    verify(event);
+    const { runId, approvalId } = RunVerifyIpcSchema.parse(rawInput);
+    return backend.services.desktopTaskService.createTaskCheckpoint({ runId, approvalId });
   });
 }
