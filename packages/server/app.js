@@ -651,6 +651,7 @@ export function createApp(opts) {
       const unsavedPaths = Array.isArray(req.body?.unsavedPaths) ? req.body.unsavedPaths : [];
       res.json(
         services.checkpointService.previewRestore(req.params.checkpointId, {
+          projectId: active?.id,
           workspaceRoot: active?.path,
           unsavedPaths,
         }),

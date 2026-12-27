@@ -58,6 +58,11 @@ async function shutdownGracefully() {
 function applyCspHeader(devMode, devOrigin) {
   const csp = getContentSecurityPolicy(devMode, devOrigin);
   session.defaultSession.webRequest.onHeadersReceived((details, callback) => {
+    const isNexusAppUrl = details.url.startsWith('file://') || (devMode && details.url.startsWith(devOrigin));
+    if (!isNexusAppUrl) {
+      callback({ responseHeaders: details.responseHeaders });
+      return;
+    }
     callback({
       responseHeaders: {
         ...details.responseHeaders,

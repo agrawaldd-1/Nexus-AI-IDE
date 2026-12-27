@@ -511,6 +511,19 @@ export class AutonomousWorkflowEngine {
       });
     }
 
+    if (this.policyService) {
+      this.policyService.assertWithinBudget(projectId);
+      const allowedPaths = JSON.parse(planTask.allowed_paths_json || '[]');
+      const verificationCommands = JSON.parse(planTask.verification_commands_json || '[]');
+      this.policyService.assertTaskAndCommandsAllowed(projectId, activePlan?.plan?.current_revision ?? 1, {
+        allowedPaths,
+        verificationCommands,
+      });
+      if (mode === 'AUTONOMOUS') {
+        this.policyService.assertValidAutonomousPolicy(projectId, activePlan?.plan?.current_revision ?? 1);
+      }
+    }
+
     // Re-verify dependency readiness and strict phase ordering at dispatch time
     const byId = new Map((activePlan.tasks ?? []).map((t) => [t.task_id, t]));
     for (const depId of planTask.dependencies ?? []) {
@@ -576,10 +589,12 @@ export class AutonomousWorkflowEngine {
       });
 
       // Wait until Antigravity actually finishes before recording IMPLEMENTATION_RESULT or completing intent!
+      const dispatchStartedAt = Date.now();
       run = await this.desktopTaskService.waitForRunIdle(run.runId);
+      const elapsedDeltaMs = Math.max(1, Date.now() - dispatchStartedAt);
 
       this._syncRunToSqlite(projectId, planTask, run);
-      this.policyService?.recordUsage(projectId, { turnsDelta: 1 });
+      this.policyService?.recordUsage(projectId, { turnsDelta: 1, elapsedDeltaMs });
       if (run.status === 'FAILED' || run.status === 'BLOCKED' || run.status === 'CANCELED') {
         this._completeIntent(intentId, 'FAILED');
         if (claimed) {
@@ -647,6 +662,15 @@ export class AutonomousWorkflowEngine {
    */
   async verifyAndReviewRun(projectId, { runId, verificationApprovalId, workspacePath }) {
     const activePlan = this.planService.getActivePlanForProject(projectId);
+    const existingRun = this.desktopTaskService.getRun(runId);
+    if (this.policyService && existingRun) {
+      this.policyService.assertWithinBudget(projectId);
+      const planTaskForPolicy = activePlan?.tasks?.find((t) => t.task_id === existingRun.taskId);
+      const cmds = planTaskForPolicy ? JSON.parse(planTaskForPolicy.verification_commands_json || '[]') : [];
+      this.policyService.assertTaskAndCommandsAllowed(projectId, activePlan?.plan?.current_revision ?? 1, {
+        verificationCommands: cmds,
+      });
+    }
     let run = await this.desktopTaskService.executeVerification({
       runId,
       approvalId: verificationApprovalId,

@@ -854,6 +854,7 @@ export function registerIpcHandlers({
     if (!active) throw new Error('No active workspace open.');
     const { checkpointId, selectedFiles, unsavedPaths } = CheckpointRestoreSchema.parse(rawInput);
     const preview = backend.services.checkpointService.previewRestore(checkpointId, {
+      projectId: active.id,
       workspaceRoot: active.path,
       unsavedPaths: unsavedPaths ?? [],
     });
@@ -870,6 +871,7 @@ export function registerIpcHandlers({
     });
     if (res.response !== 1) throw new Error('Checkpoint restore canceled by owner.');
     return backend.services.checkpointService.applyRestore(checkpointId, {
+      projectId: active.id,
       workspaceRoot: active.path,
       selectedFiles: selectedFiles ?? null,
       unsavedPaths: unsavedPaths ?? [],

@@ -14,6 +14,7 @@ export function PreviewPage() {
   const [tab, setTab] = useState('browser');
   const [urlInput, setUrlInput] = useState('http://127.0.0.1:3000');
   const [activeUrl, setActiveUrl] = useState('');
+  const [refreshNonce, setRefreshNonce] = useState(0);
   const [viewport, setViewport] = useState('desktop');
   const [urlError, setUrlError] = useState('');
   const [assetsData, setAssetsData] = useState({ generation: { available: false, reason: '' }, assets: [] });
@@ -97,7 +98,8 @@ export function PreviewPage() {
             </button>
             <button
               type="button"
-              onClick={() => activeUrl && setActiveUrl(`${activeUrl}`)}
+              data-testid="preview-refresh-btn"
+              onClick={() => activeUrl && setRefreshNonce((n) => n + 1)}
               className="rounded border border-[var(--nexus-border)] p-1.5 text-[var(--nexus-muted)] hover:text-[#F1F5F9]"
               title="Refresh"
             >
@@ -121,6 +123,8 @@ export function PreviewPage() {
           <div className="flex min-h-[380px] justify-center rounded-lg border border-[var(--nexus-border)] bg-[#0A0F16] p-3">
             {activeUrl ? (
               <iframe
+                key={`${activeUrl}-${refreshNonce}`}
+                data-testid="preview-iframe"
                 title="Sandboxed App Preview"
                 src={activeUrl}
                 sandbox="allow-scripts allow-forms allow-same-origin"

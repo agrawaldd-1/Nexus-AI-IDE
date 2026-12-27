@@ -134,8 +134,8 @@
   "verification": {
     "unitTests": {
       "command": "npm.cmd test",
-      "files": 21,
-      "passed": 96,
+      "files": 22,
+      "passed": 100,
       "failed": 0,
       "status": "pass"
     },

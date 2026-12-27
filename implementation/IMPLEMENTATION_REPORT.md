@@ -124,3 +124,17 @@
 - **OS/Container Isolation:** `DOCKER_UNAVAILABLE`; real-project autonomous execution remains `BLOCKED_ISOLATION_UNAVAILABLE` (disposable fixtures only).
 - **Gemini & Claude Supervisors:** Remain `unavailable` until official CLIs/runtimes are installed and validated.
 - **Installer Signing:** Unsigned (`no code signing certificate configured`).
+
+
+## Final Phase 10–14 Desktop Beta Acceptance Addendum (2026-12-27)
+
+- **Security & Policy Hardening:**
+  - `packages/core/security/security-audit-service.js`: `dockerAvailable` alone no longer implies verified execution isolation (`realProjectAutonomousExecution` remains `BLOCKED_ISOLATION_UNAVAILABLE`, `containerIsolation.verified: false`).
+  - `packages/core/permissions/execution-policy-service.js` & `autonomous-workflow-engine.js`: Enforced `allowedPaths`, `forbiddenPaths`, `allowedCommands`, `expiresAt`, and all durable budgets (`maxTotalTasks`, `maxCorrections`, `maxRetries`, `maxAgentTurns`, `maxRunDurationMs`) at dispatch and verification boundaries.
+  - `packages/core/checkpoints/checkpoint-service.js`: Enforced `projectId` + canonical `workspaceRoot` binding (`checkpoint_scope_mismatch`), snapshot SHA-256 integrity verification (`checkpoint_integrity_failed`), and `workspace_locks` checks (`workspace_locked`).
+  - `apps/desktop/src/pages/PreviewPage.jsx` & `apps/desktop/electron/`: Fixed iframe reload (`refreshNonce`), scoped strict CSP to Nexus's own origin while allowing `frame-src http://127.0.0.1:* http://localhost:*`, and verified `window.nexus` isolation + terminal REST mutation blocking (`desktop-preview-and-terminal-audit.mjs`).
+- **Genuine Phase 11 Live Acceptance (`tests/e2e/desktop-phase11-live.mjs`):**
+  - Executed 5 tasks across 3 phases (`t1-add`, `t2-sub`, `t3-mul`, `t4-div`, `t5-index`) using live ChatGPT SIWC + Antigravity `agy.exe` (`PHASE11_LIVE_ACCEPTANCE_OK`), including 1 genuine correction cycle, `PAUSED` enforcement + resume, authorized `auto_low_risk` phase progression, and independent `node --test` verification.
+- **Windows NSIS Installer Verification (`0.2.0-beta.1`):**
+  - Rebuilt `release\Nexus-AI-IDE-Setup-0.2.0-beta.1.exe` (`145730976` bytes, `SHA256=B344977F55554E2CAE1533BF006A788409122B5E1AFAC1304BC5468013A9C2E4`, unsigned).
+  - Verified silent NSIS install, Start Menu & Desktop shortcuts, installed `Nexus AI IDE.exe` launch (`version: "0.2.0-beta.1"`), and clean uninstall (`Uninstall Nexus AI IDE.exe`) on the Windows 11 Pro host (no separate clean Windows VM available).

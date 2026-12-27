@@ -23,12 +23,15 @@ export function getSecurityAuditStatus() {
   }
 
   return {
-    realProjectAutonomousExecution: dockerAvailable
-      ? 'AVAILABLE_VERIFIED'
-      : 'BLOCKED_ISOLATION_UNAVAILABLE',
+    // Docker daemon presence alone never implies verified container execution isolation.
+    realProjectAutonomousExecution: 'BLOCKED_ISOLATION_UNAVAILABLE',
     containerIsolation: {
-      available: dockerAvailable,
-      reason: dockerReason,
+      available: false,
+      dockerDaemonDetected: dockerAvailable,
+      verified: false,
+      reason: dockerAvailable
+        ? 'Docker daemon detected, but verified container sandbox enforcement is not yet enabled.'
+        : dockerReason,
     },
     trustedFixtureIsolation: {
       available: true,

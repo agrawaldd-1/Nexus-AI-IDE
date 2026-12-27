@@ -138,14 +138,45 @@ export class CheckpointService {
     return row ? JSON.parse(row.staged_files_json) : null;
   }
 
-  previewRestore(checkpointId, { workspaceRoot, unsavedPaths = [] } = {}) {
+  _verifySnapshotIntegrity(chk) {
+    const snapDir = path.join(this.snapshotRoot, chk.checkpointId);
+    for (const [rel, expectedHash] of Object.entries(chk.fileHashes ?? {})) {
+      const src = path.join(snapDir, rel);
+      if (!fs.existsSync(src) || hashFile(src) !== expectedHash) {
+        throw new PermissionDeniedError(
+          `Checkpoint snapshot "${chk.checkpointId}" failed integrity verification for "${rel}".`,
+          { provider: 'checkpoint', code: 'checkpoint_integrity_failed' },
+        );
+      }
+    }
+  }
+
+  _assertCheckpointScope(chk, { projectId, workspaceRoot }) {
+    if (projectId && chk.projectId !== projectId) {
+      throw new PermissionDeniedError(
+        `Checkpoint "${chk.checkpointId}" belongs to project "${chk.projectId}", not "${projectId}".`,
+        { provider: 'checkpoint', code: 'checkpoint_scope_mismatch' },
+      );
+    }
+    const realRoot = canonicalizeWorkspaceRoot(workspaceRoot ?? chk.workspaceRoot);
+    if (path.resolve(realRoot).toLowerCase() !== path.resolve(chk.workspaceRoot).toLowerCase()) {
+      throw new PermissionDeniedError(
+        `Checkpoint "${chk.checkpointId}" is bound to workspace "${chk.workspaceRoot}", not "${realRoot}".`,
+        { provider: 'checkpoint', code: 'checkpoint_scope_mismatch' },
+      );
+    }
+    return realRoot;
+  }
+
+  previewRestore(checkpointId, { projectId = null, workspaceRoot, unsavedPaths = [] } = {}) {
     const chk = this.getCheckpoint(checkpointId);
     if (!chk) {
       const err = new Error(`Checkpoint "${checkpointId}" not found.`);
       err.status = 404;
       throw err;
     }
-    const realRoot = canonicalizeWorkspaceRoot(workspaceRoot ?? chk.workspaceRoot);
+    const realRoot = this._assertCheckpointScope(chk, { projectId, workspaceRoot });
+    this._verifySnapshotIntegrity(chk);
     const { included: currentFiles } = collectWorkspaceFiles(realRoot);
     const currentSet = new Set(currentFiles);
     const unsavedSet = new Set(unsavedPaths.map((p) => String(p).replace(/\\/g, '/')));
@@ -175,6 +206,9 @@ export class CheckpointService {
 
     return {
       checkpointId,
+      projectId: chk.projectId,
+      workspaceRoot: realRoot,
+      snapshotIntegrityOk: true,
       label: chk.label,
       createdAt: chk.createdAt,
       filesToChange,
@@ -188,6 +222,7 @@ export class CheckpointService {
   applyRestore(
     checkpointId,
     {
+      projectId = null,
       workspaceRoot,
       selectedFiles = null,
       unsavedPaths = [],
@@ -206,8 +241,17 @@ export class CheckpointService {
     if (!chk) {
       throw new Error(`Checkpoint "${checkpointId}" not found.`);
     }
-    const realRoot = canonicalizeWorkspaceRoot(workspaceRoot ?? chk.workspaceRoot);
-    const preview = this.previewRestore(checkpointId, { workspaceRoot: realRoot, unsavedPaths });
+    const realRoot = this._assertCheckpointScope(chk, { projectId, workspaceRoot });
+    const activeLock = this.db
+      .prepare("SELECT run_id, status FROM workspace_locks WHERE workspace_path = ? AND status != 'RELEASED'")
+      .get(realRoot);
+    if (activeLock) {
+      throw new PermissionDeniedError(
+        `Cannot restore checkpoint while workspace is locked by run "${activeLock.run_id}" (${activeLock.status}).`,
+        { provider: 'checkpoint', code: 'workspace_locked' },
+      );
+    }
+    const preview = this.previewRestore(checkpointId, { projectId: chk.projectId, workspaceRoot: realRoot, unsavedPaths });
     if (preview.unsavedEditorConflicts.length > 0) {
       throw new PermissionDeniedError(
         `Cannot restore files with unsaved editor buffers: ${preview.unsavedEditorConflicts.join(', ')}`,
