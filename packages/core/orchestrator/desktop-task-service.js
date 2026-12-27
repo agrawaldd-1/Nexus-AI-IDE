@@ -24,6 +24,7 @@ import {
   getActiveVerificationPids,
   runApprovedVerification,
 } from '../verification/command-registry.js';
+import { DurableLockManager } from '../workspace/lock-manager.js';
 import { extractJsonObject } from './supervisor-protocol.js';
 import { RunJournal } from './run-journal.js';
 
@@ -42,14 +43,14 @@ export const ALLOWED_RUN_TRANSITIONS = Object.freeze({
 });
 
 function computeEvidenceDigest(evidence) {
+  if (evidence?.snapshotDigest) {
+    return evidence.snapshotDigest;
+  }
   const canonical = {
     gitStatus: evidence?.gitStatus ?? '',
     gitDiff: evidence?.gitDiff ?? '',
     actualChangedFiles: [...(evidence?.actualChangedFiles ?? [])].sort(),
-    fileSnippets: (evidence?.fileSnippets ?? []).map((s) => ({
-      path: s.path,
-      content: s.content,
-    })),
+    fileHashes: evidence?.fileHashes ?? {},
   };
   return crypto.createHash('sha256').update(JSON.stringify(canonical)).digest('hex');
 }
@@ -143,6 +144,7 @@ export class DesktopTaskService {
     eventHub,
     workspaceService,
     runsDir = getDefaultRunsDir(),
+    lockManager,
   }) {
     this.providerManager = providerManager;
     this.approvalService = approvalService;
@@ -156,8 +158,10 @@ export class DesktopTaskService {
     this.tasks = new Map();
     /** @type {Map<string, object>} */
     this.runs = new Map();
+    /** @type {DurableLockManager} */
+    this.lockManager = lockManager ?? new DurableLockManager(path.join(this.runsDir, 'workspace-locks.json'));
     /** @type {Map<string, string>} */
-    this.activeWorkspaceRuns = new Map();
+    this.runLockTokens = new Map();
     /** @type {Map<string, AbortController>} */
     this.activeControllers = new Map();
     /** @type {Set<string>} */
@@ -388,9 +392,10 @@ export class DesktopTaskService {
       throw err;
     }
 
-    if (this.activeWorkspaceRuns.has(workspaceId)) {
+    if (this.lockManager.hasLock(workspaceId)) {
+      const existing = this.lockManager.getLock(workspaceId);
       const err = new PermissionDeniedError(
-        'Another developer run is already active or has unverified process termination in this workspace (single-writer lock).',
+        `Another developer run (${existing?.runId}) holds the durable workspace lock (status=${existing?.status}).`,
         { provider: 'task', code: 'single_writer_conflict' },
       );
       err.status = 409;
@@ -469,7 +474,13 @@ export class DesktopTaskService {
     };
 
     this.runs.set(runId, runRecord);
-    this.activeWorkspaceRuns.set(workspaceId, runId);
+    const lock = this.lockManager.acquireLock({
+      workspaceId,
+      workspacePath: task.workspacePath,
+      runId,
+      taskId: task.taskId,
+    });
+    this.runLockTokens.set(runId, lock.ownerToken);
     const abortController = new AbortController();
     this.activeControllers.set(runId, abortController);
     this._persist();
@@ -608,13 +619,13 @@ export class DesktopTaskService {
           code: err?.code ?? 'run_failed',
         });
       } finally {
-        // Release workspace lock ONLY if run is NOT mid-cancel and termination was NOT unverified
-        if (
-          runRecord.status !== 'CANCELING' &&
-          runRecord.terminationVerified !== false &&
-          this.activeWorkspaceRuns.get(workspaceId) === runId
-        ) {
-          this.activeWorkspaceRuns.delete(workspaceId);
+        // Release durable workspace lock ONLY if run is NOT mid-cancel and termination was NOT unverified
+        if (runRecord.status !== 'CANCELING' && runRecord.terminationVerified !== false) {
+          const token = this.runLockTokens.get(runId);
+          if (token && this.lockManager.getLock(workspaceId)?.runId === runId) {
+            this.lockManager.releaseLock({ workspaceId, runId, ownerToken: token });
+            this.runLockTokens.delete(runId);
+          }
         }
         this.activeControllers.delete(runId);
       }
@@ -679,14 +690,26 @@ export class DesktopTaskService {
     const results = [];
 
     try {
+      const preVerifySnapshot = collectWorkspaceEvidence({
+        workspaceRoot: task.workspacePath,
+        taskSpec: task,
+      });
       for (const spec of task.verification ?? []) {
         if (this._isCanceledOrStopped(runRecord, abortController)) break;
+        const specId = spec.verificationSpecId ?? `${spec.commandId}:${spec.targetFile ?? '*'}`;
         const res = await runApprovedVerification({
+          verificationSpecId: specId,
           commandId: spec.commandId,
           targetFile: spec.targetFile,
+          required: spec.required !== false,
           workspaceRoot: task.workspacePath,
+          workspaceId: task.workspaceId,
+          planRevision: task.planRevision,
+          taskRevision: task.taskRevision ?? 1,
           taskId: task.taskId,
           runId,
+          attempt: runRecord.attempt,
+          snapshotDigest: preVerifySnapshot.snapshotDigest,
           abortSignal: abortController.signal,
         });
         results.push(res);
@@ -803,13 +826,17 @@ export class DesktopTaskService {
       runRecord.evidence = evidence;
 
       const requiredSpecs = (task.verification ?? []).filter((v) => v.required !== false);
-      const executedByCmd = new Map(
-        (runRecord.verificationResults ?? []).map((v) => [v.commandId, v]),
+      const executedBySpecId = new Map(
+        (runRecord.verificationResults ?? []).map((v) => [
+          v.verificationSpecId ?? `${v.commandId}:${v.targetFile ?? '*'}`,
+          v,
+        ]),
       );
       const missingOrFailedRequired =
         requiredSpecs.length === 0 ||
         requiredSpecs.some((spec) => {
-          const res = executedByCmd.get(spec.commandId);
+          const specId = spec.verificationSpecId ?? `${spec.commandId}:${spec.targetFile ?? '*'}`;
+          const res = executedBySpecId.get(specId);
           return !res || !res.passed || res.exitCode !== 0 || res.timedOut;
         });
 
@@ -888,8 +915,21 @@ export class DesktopTaskService {
       });
 
       if (review.verdict === 'PASS') {
-        // Double-check completion gate before TASK_VERIFIED
-        if (missingOrFailedRequired || verificationStale) {
+        // Re-check current workspace digest immediately before marking TASK_VERIFIED
+        const finalEvidence = collectWorkspaceEvidence({
+          workspaceRoot: task.workspacePath,
+          taskSpec: task,
+          verificationResults: runRecord.verificationResults ?? [],
+        });
+        const finalDigest = computeEvidenceDigest(finalEvidence);
+        const stillFresh = Boolean(runRecord.verifiedEvidenceDigest) && finalDigest === runRecord.verifiedEvidenceDigest;
+
+        if (missingOrFailedRequired || verificationStale || !stillFresh) {
+          runRecord.reviewResult = {
+            ...review,
+            verdict: 'BLOCKED',
+            nextAction: 'block',
+          };
           this._transitionRun(runRecord, 'BLOCKED');
           runRecord.error = 'Missing or stale verification blocks TASK_VERIFIED.';
           runRecord.endedAt = new Date().toISOString();
@@ -977,6 +1017,22 @@ export class DesktopTaskService {
     const task = this.tasks.get(runRecord.taskId);
     this._assertWorkspace(runRecord.workspaceId);
 
+    const checkpointEvidence = collectWorkspaceEvidence({
+      workspaceRoot: task.workspacePath,
+      taskSpec: task,
+    });
+    if (
+      !runRecord.verifiedEvidenceDigest ||
+      computeEvidenceDigest(checkpointEvidence) !== runRecord.verifiedEvidenceDigest
+    ) {
+      const err = new PermissionDeniedError(
+        'Cannot create checkpoint: workspace evidence changed since last verification.',
+        { provider: 'orchestrator', code: 'stale_verification_evidence' },
+      );
+      err.status = 409;
+      throw err;
+    }
+
     this.approvalService.consumeApproval(approvalId, {
       expectedTaskId: task.taskId,
       expectedRunId: runId,
@@ -1041,8 +1097,14 @@ export class DesktopTaskService {
     this.activeControllers.delete(runId);
 
     if (allVerified) {
-      if (this.activeWorkspaceRuns.get(runRecord.workspaceId) === runId) {
-        this.activeWorkspaceRuns.delete(runRecord.workspaceId);
+      const token = this.runLockTokens.get(runId);
+      if (token && this.lockManager.getLock(runRecord.workspaceId)?.runId === runId) {
+        this.lockManager.releaseLock({
+          workspaceId: runRecord.workspaceId,
+          runId,
+          ownerToken: token,
+        });
+        this.runLockTokens.delete(runId);
       }
       if (ALLOWED_RUN_TRANSITIONS[runRecord.status]?.has('CANCELED')) {
         this._transitionRun(runRecord, 'CANCELED');
@@ -1050,7 +1112,16 @@ export class DesktopTaskService {
         runRecord.status = 'CANCELED';
       }
     } else {
-      // Keep workspace locked when termination is uncertain!
+      // Keep durable workspace lock blocked when termination is uncertain!
+      const token = this.runLockTokens.get(runId);
+      if (token && this.lockManager.getLock(runRecord.workspaceId)?.runId === runId) {
+        this.lockManager.markBlocked(
+          runRecord.workspaceId,
+          runId,
+          token,
+          'Process-tree termination could not be verified.',
+        );
+      }
       if (ALLOWED_RUN_TRANSITIONS[runRecord.status]?.has('BLOCKED')) {
         this._transitionRun(runRecord, 'BLOCKED');
       } else {

@@ -1,6 +1,4 @@
 import crypto from 'node:crypto';
-import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
 import { ProviderError, UnsupportedCapabilityError } from '../../shared/errors.js';
@@ -13,6 +11,7 @@ import {
 } from '../../shared/security/workspace-guard.js';
 import { killProcessTree } from '../../providers/antigravity/process-runner.js';
 import { discoverTrustedNodeRuntime } from './node-runtime.js';
+import { defaultFixtureRegistry } from './fixture-registry.js';
 
 const MAX_EXCERPT_BYTES = 16_384;
 /** @type {Map<string, Set<number>>} */
@@ -53,40 +52,52 @@ export async function cancelAllVerifications() {
   return results;
 }
 
-/**
- * Determine whether a workspace is an approved disposable fixture directory.
- * Because Node.js `--permission` alone does not isolate network sockets or CPU/memory cgroups,
- * untrusted real user repositories are blocked until an OS/container sandbox is available.
- */
-export function isDisposableFixtureWorkspace(workspaceRoot) {
-  const resolved = path.resolve(workspaceRoot).toLowerCase();
-  const pocBase = path
-    .join(process.env.LOCALAPPDATA || os.homedir(), 'NexusAIIDE', 'poc-workspaces')
-    .toLowerCase();
-  const tmpBase = path.resolve(os.tmpdir()).toLowerCase();
-
-  if (resolved.startsWith(pocBase + path.sep) || resolved === pocBase) {
-    return true;
-  }
-  if (
-    resolved.startsWith(tmpBase + path.sep) &&
-    path.basename(resolved).startsWith('nexus-')
-  ) {
-    return true;
-  }
-  if (fs.existsSync(path.join(workspaceRoot, '.nexus-disposable-fixture'))) {
-    return true;
-  }
-  return false;
+export function computeVerificationSpecDigest({
+  verificationSpecId = null,
+  commandId,
+  args = [],
+  targetFile = null,
+  required = true,
+  workspaceId = null,
+  planRevision = 1,
+  taskRevision = 1,
+  runId = null,
+  attempt = 1,
+  snapshotDigest = null,
+}) {
+  return crypto
+    .createHash('sha256')
+    .update(
+      JSON.stringify({
+        verificationSpecId,
+        commandId,
+        args,
+        targetFile,
+        required: Boolean(required),
+        workspaceId,
+        planRevision,
+        taskRevision,
+        runId,
+        attempt,
+        snapshotDigest,
+      }),
+    )
+    .digest('hex');
 }
 
 /**
  * Resolve an allowlisted verification command into an explicit executable + isolated argv array.
- * Zero arbitrary shell interpolation is permitted.
+ * Enforces privileged FixtureRegistry authorization when container isolation is unavailable.
  */
 export function resolveApprovedCommand(
   commandId,
-  { workspaceRoot, targetFile, nodeRuntime, allowNonDisposableOverride = false },
+  {
+    workspaceRoot,
+    targetFile,
+    nodeRuntime,
+    fixtureRegistry = defaultFixtureRegistry,
+    allowTestOverride = false,
+  },
 ) {
   const safeRoot = canonicalizeWorkspaceRoot(workspaceRoot);
   const runtime = nodeRuntime ?? discoverTrustedNodeRuntime();
@@ -98,9 +109,11 @@ export function resolveApprovedCommand(
     );
   }
 
-  if (!allowNonDisposableOverride && !isDisposableFixtureWorkspace(safeRoot)) {
+  // Test-only override is strictly inaccessible in production.
+  const testOnlyBypass = process.env.VITEST === 'true' && allowTestOverride === true;
+  if (!testOnlyBypass && !fixtureRegistry.isRegistered(safeRoot)) {
     throw new ProviderError(
-      'Verification blocked: OS/container sandbox is unavailable and Node.js --permission alone is insufficient for real user repositories. Use an approved disposable fixture workspace.',
+      'Verification blocked: OS/container sandbox is unavailable and workspace is not a privileged registered disposable fixture.',
       { provider: 'verification', code: 'verification_isolation_insufficient' },
     );
   }
@@ -191,19 +204,42 @@ function buildMinimalIsolatedEnv(exePath) {
  * (`shell: false`, stripped env, per-run process-tree tracked) and return a validated, redacted VerificationResult.
  */
 export async function runApprovedVerification({
+  verificationSpecId = null,
   commandId,
   targetFile,
+  required = true,
   workspaceRoot,
+  workspaceId = null,
+  planRevision = 1,
+  taskRevision = 1,
   taskId = 'poc-task',
   runId = 'poc-run',
+  attempt = 1,
+  snapshotDigest = null,
   timeoutMs = 60_000,
   abortSignal,
-  allowNonDisposableOverride = false,
+  fixtureRegistry = defaultFixtureRegistry,
+  allowTestOverride = false,
 }) {
   const cmd = resolveApprovedCommand(commandId, {
     workspaceRoot,
     targetFile,
-    allowNonDisposableOverride,
+    fixtureRegistry,
+    allowTestOverride,
+  });
+  const specId = verificationSpecId ?? `${commandId}:${targetFile ?? '*'}`;
+  const specDigest = computeVerificationSpecDigest({
+    verificationSpecId: specId,
+    commandId,
+    args: cmd.args,
+    targetFile: targetFile ?? null,
+    required,
+    workspaceId,
+    planRevision,
+    taskRevision,
+    runId,
+    attempt,
+    snapshotDigest,
   });
   const startedAt = Date.now();
 
@@ -332,7 +368,7 @@ export async function runApprovedVerification({
   const stdoutExcerpt = redactSensitiveText(outcome.stdout.slice(0, MAX_EXCERPT_BYTES));
   const stderrExcerpt = redactSensitiveText(outcome.stderr.slice(0, MAX_EXCERPT_BYTES));
 
-  return VerificationResultSchema.parse({
+  const parsed = VerificationResultSchema.parse({
     schemaVersion: TASK_CONTRACT_VERSION,
     verificationId: crypto.randomUUID(),
     taskId,
@@ -348,4 +384,11 @@ export async function runApprovedVerification({
     stderrExcerpt,
     verifiedAt: new Date().toISOString(),
   });
+
+  return {
+    ...parsed,
+    verificationSpecId: specId,
+    specDigest,
+    snapshotDigest,
+  };
 }

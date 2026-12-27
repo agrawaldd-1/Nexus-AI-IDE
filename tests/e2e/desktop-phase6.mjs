@@ -6,6 +6,7 @@ import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { _electron as electron } from 'playwright';
 import electronPath from 'electron';
+import { defaultFixtureRegistry } from '../../packages/core/verification/fixture-registry.js';
 
 const SCREENSHOT_DIR = path.resolve(
   'C:/Users/DELL/.gemini/antigravity/brain/ba46e24b-c9fe-424b-9302-581ccda0e1f4/scratch/screenshots/phase6',
@@ -33,6 +34,7 @@ spawnSync('git', ['config', 'user.name', 'Test'], { cwd: demoWs, shell: false })
 spawnSync('git', ['config', 'user.email', 'test@local.invalid'], { cwd: demoWs, shell: false });
 spawnSync('git', ['add', '.'], { cwd: demoWs, shell: false });
 spawnSync('git', ['commit', '-m', 'baseline'], { cwd: demoWs, shell: false });
+defaultFixtureRegistry.registerFixture(demoWs, { owner: 'e2e_phase6', purpose: 'live_smoke' });
 
 const env = { ...process.env, NEXUS_E2E_HIDDEN: '1' };
 delete env.ELECTRON_RUN_AS_NODE;
@@ -172,5 +174,6 @@ try {
   );
 } finally {
   await app.close();
+  defaultFixtureRegistry.unregisterFixture(demoWs);
   fs.rmSync(demoWs, { recursive: true, force: true });
 }

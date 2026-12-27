@@ -1,3 +1,4 @@
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import { spawnSync } from 'node:child_process';
 import { ProviderError } from '../../shared/errors.js';
@@ -105,6 +106,7 @@ export function collectWorkspaceEvidence({
   const outOfScopeChangedFiles = [];
   const safeTrackedForDiff = [];
   const fileSnippets = [];
+  const fileHashes = {};
   let usedBytes = 0;
 
   const allowedPaths = Array.isArray(taskSpec?.allowedPaths) ? taskSpec.allowedPaths : [];
@@ -142,6 +144,18 @@ export function collectWorkspaceEvidence({
 
     if (explicitlyForbidden || !insideAllowed) {
       outOfScopeChangedFiles.push(rel);
+    }
+
+    if (fs.existsSync(safeAbs) && fs.statSync(safeAbs).isFile()) {
+      const stat = fs.statSync(safeAbs);
+      if (stat.size <= 1_048_576) {
+        const fullBuf = fs.readFileSync(safeAbs);
+        fileHashes[rel] = crypto.createHash('sha256').update(fullBuf).digest('hex');
+      } else {
+        fileHashes[rel] = `oversize:${stat.size}:${stat.mtimeMs}`;
+      }
+    } else {
+      fileHashes[rel] = 'deleted_or_missing';
     }
 
     if (fs.existsSync(safeAbs) && fs.statSync(safeAbs).isFile() && usedBytes < maxTotalBytes) {
@@ -188,13 +202,38 @@ export function collectWorkspaceEvidence({
     .filter((entry) => !isSecretPath(entry.path))
     .map((entry) => `${entry.statusCode} ${entry.path}`);
 
+  const headRes = spawnSync('git', ['rev-parse', 'HEAD'], {
+    cwd: safeRoot,
+    shell: false,
+    encoding: 'utf8',
+    timeout: 5_000,
+    windowsHide: true,
+  });
+  const headSha = headRes.status === 0 ? (headRes.stdout || '').trim() : 'no-head';
+
+  const snapshotDigest = crypto
+    .createHash('sha256')
+    .update(
+      JSON.stringify({
+        headSha,
+        gitStatus: safeStatusLines,
+        fileHashes: Object.keys(fileHashes)
+          .sort()
+          .map((k) => [k, fileHashes[k]]),
+      }),
+    )
+    .digest('hex');
+
   return {
     workspaceRoot: safeRoot,
+    headSha,
     gitStatus: redactSensitiveText(safeStatusLines.join('\n')),
     gitDiff,
     actualChangedFiles,
     trackedModifiedFiles,
     untrackedNewFiles,
+    fileHashes,
+    snapshotDigest,
     fileSnippets,
     outOfScopeChangedFiles,
     excludedSensitiveFiles,

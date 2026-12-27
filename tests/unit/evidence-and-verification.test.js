@@ -4,6 +4,7 @@ import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { describe, expect, it } from 'vitest';
 import { runApprovedVerification } from '../../packages/core/verification/command-registry.js';
+import { defaultFixtureRegistry } from '../../packages/core/verification/fixture-registry.js';
 import {
   collectWorkspaceEvidence,
   createSafeLocalCheckpoint,
@@ -20,6 +21,7 @@ function initGitTempRepo() {
   spawnSync('git', ['config', 'user.email', 'test@local.invalid'], { cwd: dir, shell: false });
   spawnSync('git', ['add', '.'], { cwd: dir, shell: false });
   spawnSync('git', ['commit', '-m', 'init'], { cwd: dir, shell: false });
+  defaultFixtureRegistry.registerFixture(dir, { owner: 'vitest', purpose: 'evidence_test' });
   return dir;
 }
 

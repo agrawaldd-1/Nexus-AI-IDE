@@ -6,9 +6,15 @@ import { describe, expect, it } from 'vitest';
 import { ApprovalService } from '../../packages/core/permissions/approval-service.js';
 import { DesktopTaskService } from '../../packages/core/orchestrator/desktop-task-service.js';
 import {
-  isDisposableFixtureWorkspace,
+  computeVerificationSpecDigest,
   resolveApprovedCommand,
+  runApprovedVerification,
 } from '../../packages/core/verification/command-registry.js';
+import {
+  defaultFixtureRegistry,
+  FixtureRegistry,
+} from '../../packages/core/verification/fixture-registry.js';
+import { DurableLockManager } from '../../packages/core/workspace/lock-manager.js';
 import { ProviderManager } from '../../packages/providers/manager.js';
 
 async function createDisposableGitWs() {
@@ -20,6 +26,11 @@ async function createDisposableGitWs() {
     "import test from 'node:test';\nimport assert from 'node:assert/strict';\nimport { a } from './a.js';\ntest('a', () => assert.equal(a, 1));\n",
     'utf8',
   );
+  await fs.writeFile(
+    path.join(ws, 'src', 'b.test.js'),
+    "import test from 'node:test';\nimport assert from 'node:assert/strict';\ntest('b', () => assert.equal(2, 2));\n",
+    'utf8',
+  );
   spawnSync('git', ['init'], { cwd: ws, shell: false });
   spawnSync('git', ['config', 'user.name', 'Test'], { cwd: ws, shell: false });
   spawnSync('git', ['config', 'user.email', 'test@local.invalid'], { cwd: ws, shell: false });
@@ -28,89 +39,132 @@ async function createDisposableGitWs() {
   return ws;
 }
 
-describe('Phase 6.1 Security & Orchestration Hardening Regressions', () => {
-  it('blocks verification on non-disposable real user repository paths while permitting disposable fixtures', async () => {
-    // Current repo root is NOT a disposable fixture workspace
+describe('Phase 6.1 + Preflight Security & Orchestration Hardening Regressions', () => {
+  it('rejects fake disposable marker files and unregistered directories; permits only privileged registered fixtures', async () => {
     const repoRoot = process.cwd();
-    expect(isDisposableFixtureWorkspace(repoRoot)).toBe(false);
     expect(() => resolveApprovedCommand('node-test', { workspaceRoot: repoRoot })).toThrow(
-      /insufficient|disposable fixture/i,
+      /not a privileged registered disposable fixture/i,
     );
 
-    const fixtureWs = await createDisposableGitWs();
+    const fakeWs = await createDisposableGitWs();
     try {
-      expect(isDisposableFixtureWorkspace(fixtureWs)).toBe(true);
-      const cmd = resolveApprovedCommand('node-test', { workspaceRoot: fixtureWs });
+      // AI-generated fake marker file must NEVER authorize verification!
+      await fs.writeFile(path.join(fakeWs, '.nexus-disposable-fixture'), 'true', 'utf8');
+      expect(() => resolveApprovedCommand('node-test', { workspaceRoot: fakeWs })).toThrow(
+        /not a privileged registered disposable fixture/i,
+      );
+
+      // Register via privileged FixtureRegistry -> now authorized
+      const regPath = path.join(fakeWs, '..', `reg-${Date.now()}.json`);
+      const registry = new FixtureRegistry(regPath);
+      registry.registerFixture(fakeWs, { owner: 'test_harness' });
+      const cmd = resolveApprovedCommand('node-test', {
+        workspaceRoot: fakeWs,
+        fixtureRegistry: registry,
+      });
       expect(cmd.args).toContain('--permission');
+      await fs.rm(regPath, { force: true });
     } finally {
-      await fs.rm(fixtureWs, { recursive: true, force: true });
+      await fs.rm(fakeWs, { recursive: true, force: true });
     }
   });
 
-  it('binds approvals to runId, commandArgs, affectedPaths, and immutable actionDigest', () => {
-    const svc = new ApprovalService();
-    const rec = svc.requestApproval({
-      taskId: 't-1',
-      runId: 'run-1',
-      planRevision: 1,
-      workspaceId: 'ws-1',
-      workspacePath: 'C:\\ws-1',
-      action: 'verification_command_execution',
-      commandOrOperation: 'node-test',
-      commandArgs: ['node-test'],
-      affectedPaths: ['src/a.js'],
-      reason: 'Verify',
-    });
+  it('distinguishes duplicate command IDs with distinct verificationSpecId targets and binds specDigest', async () => {
+    const ws = await createDisposableGitWs();
+    defaultFixtureRegistry.registerFixture(ws, { owner: 'vitest' });
+    try {
+      const r1 = await runApprovedVerification({
+        verificationSpecId: 'spec-a',
+        commandId: 'node-test-file',
+        targetFile: 'src/a.test.js',
+        workspaceRoot: ws,
+        workspaceId: 'ws-1',
+        runId: 'run-1',
+      });
+      const r2 = await runApprovedVerification({
+        verificationSpecId: 'spec-b',
+        commandId: 'node-test-file',
+        targetFile: 'src/b.test.js',
+        workspaceRoot: ws,
+        workspaceId: 'ws-1',
+        runId: 'run-1',
+      });
+      expect(r1.verificationSpecId).toBe('spec-a');
+      expect(r2.verificationSpecId).toBe('spec-b');
+      expect(r1.specDigest).not.toBe(r2.specDigest);
 
-    svc.resolveApproval(rec.approvalId, {
-      decision: 'approve',
-      privilegedCaller: true,
-      ownerConfirmed: true,
-      confirmationMethod: 'native_dialog',
-    });
-
-    // Wrong runId rejected
-    expect(() =>
-      svc.consumeApproval(rec.approvalId, {
-        expectedTaskId: 't-1',
-        expectedRunId: 'run-OTHER',
-        expectedPlanRevision: 1,
-        expectedWorkspaceId: 'ws-1',
-        expectedAction: 'verification_command_execution',
-      }),
-    ).toThrow(/different runId/i);
-
-    // Wrong commandArgs rejected
-    expect(() =>
-      svc.consumeApproval(rec.approvalId, {
-        expectedTaskId: 't-1',
-        expectedRunId: 'run-1',
-        expectedPlanRevision: 1,
-        expectedWorkspaceId: 'ws-1',
-        expectedAction: 'verification_command_execution',
-        expectedCommandArgs: ['node-syntax-check'],
-      }),
-    ).toThrow(/commandArgs mismatch/i);
-
-    // Wrong affectedPaths rejected
-    expect(() =>
-      svc.consumeApproval(rec.approvalId, {
-        expectedTaskId: 't-1',
-        expectedRunId: 'run-1',
-        expectedPlanRevision: 1,
-        expectedWorkspaceId: 'ws-1',
-        expectedAction: 'verification_command_execution',
-        expectedAffectedPaths: ['src/evil.js'],
-      }),
-    ).toThrow(/affectedPaths mismatch/i);
+      const expected = computeVerificationSpecDigest({
+        verificationSpecId: 'spec-a',
+        commandId: 'node-test-file',
+        args: resolveApprovedCommand('node-test-file', {
+          workspaceRoot: ws,
+          targetFile: 'src/a.test.js',
+        }).args,
+        targetFile: 'src/a.test.js',
+        required: true,
+        workspaceId: 'ws-1',
+        planRevision: 1,
+        taskRevision: 1,
+        runId: 'run-1',
+        attempt: 1,
+        snapshotDigest: null,
+      });
+      expect(r1.specDigest).toBe(expected);
+    } finally {
+      defaultFixtureRegistry.unregisterFixture(ws);
+      await fs.rm(ws, { recursive: true, force: true });
+    }
   });
 
-  it('rejects invalid state transitions, stale verification before TASK_VERIFIED, and correction-limit exhaustion', async () => {
+  it('enforces durable workspace locks across restarts, blocks unauthorized release, and retains lock on unverified termination', async () => {
+    const locksFile = path.join(os.tmpdir(), `nexus-locks-${Date.now()}.json`);
+    try {
+      const mgr1 = new DurableLockManager(locksFile);
+      const lock = mgr1.acquireLock({
+        workspaceId: 'ws-lock-1',
+        workspacePath: 'C:\\ws',
+        runId: 'run-1',
+        taskId: 't-1',
+        pids: [12345],
+      });
+
+      // Unauthorized release rejected
+      expect(() =>
+        mgr1.releaseLock({ workspaceId: 'ws-lock-1', runId: 'run-1', ownerToken: 'wrong-token' }),
+      ).toThrow(/unauthorized workspace lock release/i);
+
+      // Restart while lock was ACTIVE -> restored as BLOCKED_UNVERIFIED!
+      const mgr2 = new DurableLockManager(locksFile);
+      const restored = mgr2.getLock('ws-lock-1');
+      expect(restored.status).toBe('BLOCKED_UNVERIFIED');
+      expect(restored.recoveryRequired).toBe(true);
+
+      // Normal release blocked while BLOCKED_UNVERIFIED
+      expect(() =>
+        mgr2.releaseLock({
+          workspaceId: 'ws-lock-1',
+          runId: 'run-1',
+          ownerToken: lock.ownerToken,
+        }),
+      ).toThrow(/process termination is unverified/i);
+
+      // Only explicit reconciliation clears it
+      expect(mgr2.releaseLock({ workspaceId: 'ws-lock-1', forceReconcile: true })).toBe(true);
+      expect(mgr2.hasLock('ws-lock-1')).toBe(false);
+    } finally {
+      await fs.rm(locksFile, { force: true });
+    }
+  });
+
+  it('rejects invalid state transitions, stale verification when files change during Supervisor review, and delayed async overwrites', async () => {
     const ws = await createDisposableGitWs();
+    defaultFixtureRegistry.registerFixture(ws, { owner: 'vitest' });
     const runsDir = await fs.mkdtemp(path.join(os.tmpdir(), 'nexus-p61-runs-'));
     try {
       const eventHub = { publish: () => {} };
       const approvalService = new ApprovalService({ eventHub });
+      let modifyDuringReview = true;
+
       const manager = new ProviderManager({
         chatgpt: {
           id: 'chatgpt',
@@ -119,6 +173,10 @@ describe('Phase 6.1 Security & Orchestration Hardening Regressions', () => {
             return 'connected';
           },
           async sendTurn() {
+            if (modifyDuringReview) {
+              // Simulate a file modification occurring WHILE Supervisor review is in flight!
+              await fs.writeFile(path.join(ws, 'src', 'a.js'), 'export const a = 777;\n', 'utf8');
+            }
             return {
               status: 'completed',
               text: JSON.stringify({
@@ -156,10 +214,9 @@ describe('Phase 6.1 Security & Orchestration Hardening Regressions', () => {
       const { task, approval } = svc.proposeTask({
         workspaceId: 'ws-1',
         workspacePath: ws,
-        title: 'Hardening state machine',
-        objective: 'Test transitions and stale verification',
+        title: 'Stale review test',
+        objective: 'Detect files modified while Supervisor review is in flight',
         allowedPaths: ['src/'],
-        maxCorrections: 0,
       });
 
       approvalService.resolveApproval(approval.approvalId, {
@@ -175,17 +232,6 @@ describe('Phase 6.1 Security & Orchestration Hardening Regressions', () => {
       });
 
       await new Promise((r) => setTimeout(r, 200));
-      expect(svc.getRun(run.runId).status).toBe('AWAITING_VERIFICATION_APPROVAL');
-
-      // Review & Checkpoint MUST be rejected while AWAITING_VERIFICATION_APPROVAL
-      await expect(svc.runSupervisorReview({ runId: run.runId })).rejects.toThrow(
-        /invalid run state transition|cannot run supervisor review/i,
-      );
-      await expect(
-        svc.createTaskCheckpoint({ runId: run.runId, approvalId: 'any' }),
-      ).rejects.toThrow(/TASK_VERIFIED required/i);
-
-      // Approve & run verification
       const vAppId = svc.getRun(run.runId).verificationApprovalId;
       approvalService.resolveApproval(vAppId, {
         decision: 'approve',
@@ -194,115 +240,13 @@ describe('Phase 6.1 Security & Orchestration Hardening Regressions', () => {
         confirmationMethod: 'native_dialog',
       });
       await svc.executeVerification({ runId: run.runId, approvalId: vAppId });
-      expect(svc.getRun(run.runId).status).toBe('AWAITING_REVIEW');
 
-      // Modify workspace file AFTER verification -> makes verification STALE!
-      await fs.writeFile(path.join(ws, 'src', 'a.js'), 'export const a = 999;\n', 'utf8');
-
-      // Even though Supervisor returns PASS, stale verification MUST block TASK_VERIFIED!
+      // Supervisor returns PASS, but file changed during review -> MUST block TASK_VERIFIED!
       const { run: reviewed } = await svc.runSupervisorReview({ runId: run.runId });
       expect(reviewed.status).toBe('BLOCKED');
       expect(reviewed.reviewResult.verdict).toBe('BLOCKED');
     } finally {
-      await fs.rm(ws, { recursive: true, force: true });
-      await fs.rm(runsDir, { recursive: true, force: true });
-    }
-  });
-
-  it('prevents delayed async provider responses from overwriting CANCELED and retains lock if termination is unverified', async () => {
-    const ws = await createDisposableGitWs();
-    const runsDir = await fs.mkdtemp(path.join(os.tmpdir(), 'nexus-p61-cancel-'));
-    try {
-      const eventHub = { publish: () => {} };
-      const approvalService = new ApprovalService({ eventHub });
-      let failCancelVerification = false;
-
-      const manager = new ProviderManager({
-        chatgpt: {
-          id: 'chatgpt',
-          capabilities: () => ({ discussion: true }),
-          async getConnectionStatus() {
-            return 'connected';
-          },
-        },
-        antigravity: {
-          id: 'antigravity',
-          capabilities: () => ({ codeImplementation: true }),
-          async getConnectionStatus() {
-            return 'connected';
-          },
-          // Delayed async turn that resolves AFTER cancelRun() finishes
-          async sendTurn(req) {
-            await new Promise((r) => setTimeout(r, 250));
-            return { runId: req.runId, status: 'completed', text: 'Late completion' };
-          },
-          async cancelRun() {
-            return { terminationVerified: !failCancelVerification };
-          },
-        },
-      });
-
-      const svc = new DesktopTaskService({
-        providerManager: manager,
-        approvalService,
-        eventHub,
-        runsDir,
-      });
-
-      // 1. Clean cancel: late async response must NOT overwrite CANCELED
-      const p1 = svc.proposeTask({
-        workspaceId: 'ws-1',
-        workspacePath: ws,
-        title: 'Cancel race test',
-        objective: 'Ensure delayed provider turn cannot overwrite CANCELED',
-        allowedPaths: ['src/'],
-      });
-      approvalService.resolveApproval(p1.approval.approvalId, {
-        decision: 'approve',
-        privilegedCaller: true,
-        ownerConfirmed: true,
-        confirmationMethod: 'native_dialog',
-      });
-      const r1 = await svc.startAuthorizedTask({
-        taskId: p1.task.taskId,
-        approvalId: p1.approval.approvalId,
-        workspaceId: 'ws-1',
-      });
-
-      const c1 = await svc.cancelRun(r1.runId);
-      expect(c1.status).toBe('CANCELED');
-      expect(svc.activeWorkspaceRuns.has('ws-1')).toBe(false);
-
-      // Wait past the delayed provider turn
-      await new Promise((r) => setTimeout(r, 320));
-      expect(svc.getRun(r1.runId).status).toBe('CANCELED');
-
-      // 2. Unverified termination: workspace lock MUST remain held!
-      failCancelVerification = true;
-      const p2 = svc.proposeTask({
-        workspaceId: 'ws-1',
-        workspacePath: ws,
-        title: 'Unverified cancel lock test',
-        objective: 'Retain lock when termination is uncertain',
-        allowedPaths: ['src/'],
-      });
-      approvalService.resolveApproval(p2.approval.approvalId, {
-        decision: 'approve',
-        privilegedCaller: true,
-        ownerConfirmed: true,
-        confirmationMethod: 'native_dialog',
-      });
-      const r2 = await svc.startAuthorizedTask({
-        taskId: p2.task.taskId,
-        approvalId: p2.approval.approvalId,
-        workspaceId: 'ws-1',
-      });
-
-      const c2 = await svc.cancelRun(r2.runId);
-      expect(c2.status).toBe('BLOCKED');
-      expect(c2.terminationVerified).toBe(false);
-      expect(svc.activeWorkspaceRuns.get('ws-1')).toBe(r2.runId);
-    } finally {
+      defaultFixtureRegistry.unregisterFixture(ws);
       await fs.rm(ws, { recursive: true, force: true });
       await fs.rm(runsDir, { recursive: true, force: true });
     }

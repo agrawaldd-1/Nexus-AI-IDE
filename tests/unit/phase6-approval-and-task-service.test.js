@@ -7,6 +7,7 @@ import { ApprovalService } from '../../packages/core/permissions/approval-servic
 import { DesktopTaskService } from '../../packages/core/orchestrator/desktop-task-service.js';
 import { discoverTrustedNodeRuntime } from '../../packages/core/verification/node-runtime.js';
 import { resolveApprovedCommand } from '../../packages/core/verification/command-registry.js';
+import { defaultFixtureRegistry } from '../../packages/core/verification/fixture-registry.js';
 import { ProviderManager } from '../../packages/providers/manager.js';
 
 function createFakeProviders({ softDeny = false, supVerdict = 'PASS', delayMs = 20 } = {}) {
@@ -90,6 +91,7 @@ async function createGitWorkspace() {
   spawnSync('git', ['config', 'user.email', 'test@local.invalid'], { cwd: ws, shell: false });
   spawnSync('git', ['add', '.'], { cwd: ws, shell: false });
   spawnSync('git', ['commit', '-m', 'init'], { cwd: ws, shell: false });
+  defaultFixtureRegistry.registerFixture(ws, { owner: 'vitest', purpose: 'phase6_test' });
   return ws;
 }
 
@@ -281,7 +283,7 @@ describe('Phase 6: Runtime Isolation, ApprovalService & DesktopTaskService', () 
           approvalId: second.approval.approvalId,
           workspaceId: 'ws-1',
         }),
-      ).rejects.toThrow(/single-writer|already in progress/i);
+      ).rejects.toThrow(/durable workspace lock|single-writer|already in progress/i);
 
       // Wait for Antigravity turn + evidence capture -> AWAITING_VERIFICATION_APPROVAL
       await new Promise((r) => setTimeout(r, 250));
