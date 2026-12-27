@@ -159,12 +159,12 @@ describe('Phase 9.1 — Integration, Durability, Phase Gates & Recovery Safety',
       proposal: makeProposal({ includeTaskB: true }),
     });
     planSvc.approvePlanRevision({ planId: d1.planId, revision: 1, privilegedCaller: true, ownerConfirmed: true });
-    db.prepare("UPDATE tasks SET status = 'TASK_VERIFIED' WHERE task_id = 'task-a'").run();
+    db.prepare("UPDATE tasks SET status = 'TASK_VERIFIED' WHERE task_id = 'proj-rev__task-a'").run();
 
     // Active queue item blocks plan activation
     db.prepare(
       `INSERT INTO task_queue (queue_item_id, project_id, workspace_id, task_id, task_revision, plan_revision, priority, state, idempotency_key, scheduled_at, updated_at)
-       VALUES ('qi-active', 'proj-rev', 'proj-rev', 'task-b', 1, 1, 100, 'RUNNING', 'k1', ?, ?)`,
+       VALUES ('qi-active', 'proj-rev', 'proj-rev', 'proj-rev__task-b', 1, 1, 100, 'RUNNING', 'k1', ?, ?)`,
     ).run(now, now);
     const d2 = planSvc.saveDraftPlan({
       projectId: 'proj-rev',
@@ -186,8 +186,8 @@ describe('Phase 9.1 — Integration, Durability, Phase Gates & Recovery Safety',
     });
 
     // Task A must NOT inherit TASK_VERIFIED, and Task B must be marked OBSOLETE
-    expect(rev2.tasks.find((t) => t.task_id === 'task-a')?.status).toBe('READY');
-    expect(db.prepare("SELECT status FROM tasks WHERE task_id = 'task-b'").get().status).toBe('OBSOLETE');
+    expect(rev2.tasks.find((t) => t.task_id === 'proj-rev__task-a')?.status).toBe('READY');
+    expect(db.prepare("SELECT status FROM tasks WHERE task_id = 'proj-rev__task-b'").get().status).toBe('OBSOLETE');
   });
 
   it('rejects malformed review severity and enforces phase gate approval before Phase 2', async () => {
@@ -275,7 +275,7 @@ describe('Phase 9.1 — Integration, Durability, Phase Gates & Recovery Safety',
       confirmationMethod: 'native_dialog',
     });
     const runA = await engine.executeApprovedTaskDispatch('proj-gate', {
-      taskId: 'task-a',
+      taskId: 'proj-gate__task-a',
       approvalId: startA.approval.approvalId,
     });
     expect(runA.status).toBe('AWAITING_VERIFICATION_APPROVAL');
@@ -337,16 +337,16 @@ describe('Phase 9.1 — Integration, Durability, Phase Gates & Recovery Safety',
     // Insert 2 blocked items and 1 recovery record + alive PID (process.pid)
     db.prepare(
       `INSERT INTO task_queue (queue_item_id, project_id, workspace_id, task_id, task_revision, plan_revision, priority, state, idempotency_key, scheduled_at, updated_at)
-       VALUES ('qi-a', 'proj-rec', 'proj-rec', 'task-a', 1, 1, 100, 'BLOCKED', 'ka', ?, ?),
-              ('qi-b', 'proj-rec', 'proj-rec', 'task-b', 1, 1, 100, 'BLOCKED', 'kb', ?, ?)`,
+       VALUES ('qi-a', 'proj-rec', 'proj-rec', 'proj-rec__task-a', 1, 1, 100, 'BLOCKED', 'ka', ?, ?),
+              ('qi-b', 'proj-rec', 'proj-rec', 'proj-rec__task-b', 1, 1, 100, 'BLOCKED', 'kb', ?, ?)`,
     ).run(now, now, now, now);
     db.prepare(
       `INSERT INTO recovery_records (recovery_id, run_id, workspace_id, reason, resolved, created_at)
-       VALUES ('rec-a', 'interrupted-task-a', 'proj-rec', 'crashed', 0, ?)`,
+       VALUES ('rec-a', 'interrupted-proj-rec__task-a', 'proj-rec', 'crashed', 0, ?)`,
     ).run(now);
     db.prepare(
       `INSERT INTO process_ownership (pid, run_id, kind, started_at, ended_at)
-       VALUES (?, 'interrupted-task-a', 'antigravity', ?, NULL)`,
+       VALUES (?, 'interrupted-proj-rec__task-a', 'antigravity', ?, NULL)`,
     ).run(process.pid, now);
 
     // Must block while process.pid is alive
@@ -358,5 +358,84 @@ describe('Phase 9.1 — Integration, Durability, Phase Gates & Recovery Safety',
     expect(out.resolved).toBe(1);
     expect(db.prepare("SELECT state FROM task_queue WHERE queue_item_id = 'qi-a'").get().state).toBe('QUEUED');
     expect(db.prepare("SELECT state FROM task_queue WHERE queue_item_id = 'qi-b'").get().state).toBe('BLOCKED');
+  });
+
+  it('isolates identical AI-generated task IDs across unrelated projects and blocks Phase 2 without cross-phase deps', async () => {
+    const now = new Date().toISOString();
+    const ws2 = createTempWorkspace('p91-two');
+    registry.registerFixture(ws2, { purpose: 'phase9-1-isolation' });
+    try {
+      db.prepare(
+        `INSERT INTO projects (project_id, name, workspace_path, created_at, updated_at)
+         VALUES ('proj-one', 'One', ?, ?, ?), ('proj-two', 'Two', ?, ?, ?)`,
+      ).run(workspaceRoot, now, now, ws2, now, now);
+
+      const memoryService = new ProjectMemoryService(db);
+      const planService = new PlanService({ db, memoryService });
+
+      // Both projects use identical raw taskId 'task-a' and 'task-b'
+      const p1 = planService.saveDraftPlan({
+        projectId: 'proj-one',
+        projectName: 'One',
+        workspacePath: workspaceRoot,
+        proposal: makeProposal({ includeTaskB: true }),
+      });
+      // Remove cross-phase dependency in proj-one to verify Phase 2 is STILL blocked until Phase 1 finishes & is approved!
+      const prop2 = makeProposal({ includeTaskB: true });
+      prop2.tasks[1].dependencies = [];
+      const p2 = planService.saveDraftPlan({
+        projectId: 'proj-two',
+        projectName: 'Two',
+        workspacePath: ws2,
+        proposal: prop2,
+      });
+
+      const det1 = planService.approvePlanRevision({ planId: p1.planId, revision: 1, privilegedCaller: true, ownerConfirmed: true });
+      const det2 = planService.approvePlanRevision({ planId: p2.planId, revision: 1, privilegedCaller: true, ownerConfirmed: true });
+
+      expect(det1.tasks.map((t) => t.task_id)).toEqual(['proj-one__task-a', 'proj-one__task-b']);
+      expect(det2.tasks.map((t) => t.task_id)).toEqual(['proj-two__task-a', 'proj-two__task-b']);
+      // Modifying proj-one task status must not affect proj-two
+      db.prepare("UPDATE tasks SET status = 'TASK_VERIFIED' WHERE task_id = 'proj-one__task-a'").run();
+      expect(db.prepare("SELECT status FROM tasks WHERE task_id = 'proj-two__task-a'").get().status).toBe('READY');
+
+      // TaskQueue for proj-two must ONLY enqueue Phase 1's task-a, NOT Phase 2's task-b (even with dependencies: [])
+      const queue = new TaskQueue({ db, planService });
+      const enq = queue.enqueueEligibleTasks('proj-two');
+      expect(enq.enqueued.map((e) => e.taskId)).toEqual(['proj-two__task-a']);
+
+      // DesktopTaskService SQLite restoration of executable task state
+      const eventHub = new SseEventHub({ heartbeatMs: 60_000 });
+      const approvals = new ApprovalService({ eventHub, db });
+      const dts1 = new DesktopTaskService({
+        providerManager: { getAdapter: () => null },
+        approvalService: approvals,
+        eventHub,
+        workspaceService: { activeWorkspace: { id: 'proj-one', path: workspaceRoot, name: 'p91' } },
+        runsDir,
+        db,
+      });
+      const proposed = dts1.proposeTask({
+        taskId: 'proj-one__task-a',
+        workspaceId: 'proj-one',
+        workspacePath: workspaceRoot,
+        title: 'Task A',
+        objective: 'Implement A',
+      });
+      // Simulate restart by creating a new DesktopTaskService against the same SQLite db
+      const dts2 = new DesktopTaskService({
+        providerManager: { getAdapter: () => null },
+        approvalService: new ApprovalService({ eventHub, db }),
+        eventHub,
+        runsDir,
+        db,
+      });
+      const restoredTask = dts2.getTask('proj-one__task-a');
+      expect(restoredTask?.taskId).toBe('proj-one__task-a');
+      expect(restoredTask?.dispatchApprovalId).toBe(proposed.approval.approvalId);
+    } finally {
+      registry.revokeFixture?.(ws2);
+      fs.rmSync(ws2, { recursive: true, force: true, maxRetries: 3, retryDelay: 100 });
+    }
   });
 });

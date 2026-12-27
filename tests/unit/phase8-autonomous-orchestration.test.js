@@ -135,7 +135,7 @@ describe('Phase 8 — TaskQueue, AgentProtocolBus & AutonomousWorkflowEngine', (
     const queue = new TaskQueue({ db, planService });
 
     const firstEnqueue = queue.enqueueEligibleTasks(projectId);
-    expect(firstEnqueue.enqueued.map((e) => e.taskId)).toEqual(['task-calc-1']);
+    expect(firstEnqueue.enqueued.map((e) => e.taskId)).toEqual([`${projectId}__task-calc-1`]);
 
     // Idempotent re-enqueue skips already queued item
     const secondEnqueue = queue.enqueueEligibleTasks(projectId);
@@ -144,7 +144,7 @@ describe('Phase 8 — TaskQueue, AgentProtocolBus & AutonomousWorkflowEngine', (
 
     // Claim enforces concurrency = 1
     const claim1 = queue.claimNextEligibleTask(projectId, 'orch-1');
-    expect(claim1?.task_id).toBe('task-calc-1');
+    expect(claim1?.task_id).toBe(`${projectId}__task-calc-1`);
     expect(queue.claimNextEligibleTask(projectId, 'orch-2')).toBeNull();
 
     // Transient retry up to maxRetries = 2
@@ -340,7 +340,7 @@ test('multiply', () => assert.equal(multiply(3, 4), 12));\n`,
     engine.setMode(projectId, 'SEMI_AUTONOMOUS');
     const start1 = engine.startEligibleWorkflow(projectId, { workspacePath: workspaceRoot });
     expect(start1.started).toBe(true);
-    expect(start1.task.taskId).toBe('task-calc-1');
+    expect(start1.task.taskId).toBe(`${projectId}__task-calc-1`);
 
     // Approve dispatch 1 -> execute -> wait for AWAITING_VERIFICATION_APPROVAL -> fail verification -> review CHANGES_REQUIRED
     const waitForRun = async (runId, targetStatuses) => {
@@ -359,7 +359,7 @@ test('multiply', () => assert.equal(multiply(3, 4), 12));\n`,
       confirmationMethod: 'native_dialog',
     });
     let run1 = await engine.executeApprovedTaskDispatch(projectId, {
-      taskId: 'task-calc-1',
+      taskId: `${projectId}__task-calc-1`,
       approvalId: start1.approval.approvalId,
     });
     run1 = await waitForRun(run1.runId, ['AWAITING_VERIFICATION_APPROVAL', 'FAILED', 'BLOCKED']);
@@ -386,7 +386,7 @@ test('multiply', () => assert.equal(multiply(3, 4), 12));\n`,
       confirmationMethod: 'native_dialog',
     });
     let run1b = await engine.executeApprovedTaskDispatch(projectId, {
-      taskId: 'task-calc-1',
+      taskId: `${projectId}__task-calc-1`,
       approvalId: rev1.correctionApproval.approvalId,
     });
     run1b = await waitForRun(run1b.runId, ['AWAITING_VERIFICATION_APPROVAL', 'FAILED', 'BLOCKED']);
@@ -403,7 +403,7 @@ test('multiply', () => assert.equal(multiply(3, 4), 12));\n`,
       workspacePath: workspaceRoot,
     });
     expect(rev1b.run.status).toBe('TASK_VERIFIED');
-    expect(rev1b.nextTaskProposal?.taskId).toBe('task-calc-2');
+    expect(rev1b.nextTaskProposal?.taskId).toBe(`${projectId}__task-calc-2`);
 
     // Approve and execute Task 2 -> verify -> PASS -> PHASE_GATE
     approvalService.resolveApproval(rev1b.nextTaskProposal.approvalId, {
@@ -413,7 +413,7 @@ test('multiply', () => assert.equal(multiply(3, 4), 12));\n`,
       confirmationMethod: 'native_dialog',
     });
     let run2 = await engine.executeApprovedTaskDispatch(projectId, {
-      taskId: 'task-calc-2',
+      taskId: `${projectId}__task-calc-2`,
       approvalId: rev1b.nextTaskProposal.approvalId,
     });
     run2 = await waitForRun(run2.runId, ['AWAITING_VERIFICATION_APPROVAL', 'FAILED', 'BLOCKED']);

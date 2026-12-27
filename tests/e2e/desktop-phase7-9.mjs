@@ -18,7 +18,6 @@ fs.mkdirSync(APP_DATA_DIR, { recursive: true });
 fs.mkdirSync(WORKSPACE_DIR, { recursive: true });
 fs.mkdirSync(SCREENSHOT_DIR, { recursive: true });
 
-// Initialize clean git workspace
 execFileSync('git', ['init'], { cwd: WORKSPACE_DIR, stdio: 'ignore' });
 execFileSync('git', ['config', 'user.email', 'e2e@nexus.local'], { cwd: WORKSPACE_DIR, stdio: 'ignore' });
 execFileSync('git', ['config', 'user.name', 'Nexus E2E'], { cwd: WORKSPACE_DIR, stdio: 'ignore' });
@@ -37,7 +36,7 @@ function buildChildEnv() {
   delete env.ELECTRON_RUN_AS_NODE;
   env.NEXUS_APP_DATA_DIR = APP_DATA_DIR;
   env.NEXUS_E2E_HIDDEN = '1';
-  // NOTE: NO NEXUS_MOCK_E2E here — uses genuine ChatGPT SIWC & Antigravity CLI!
+  // Live ChatGPT SIWC & live Antigravity CLI (NO NEXUS_MOCK_E2E)
   return env;
 }
 
@@ -55,10 +54,51 @@ async function launchApp() {
   return { app, win };
 }
 
+async function verifyAndReviewWithOptionalCorrection(win, pid, run, label) {
+  const verificationEvidence = [];
+  let currentRun = run;
+  let corrections = 0;
+
+  for (let i = 0; i < 4; i += 1) {
+    const res = await win.evaluate(async ({ pid, runId, approvalId }) => {
+      await window.nexus.resolveApproval(approvalId, 'approve');
+      return window.nexus.workflowVerifyAndReview(pid, runId, approvalId);
+    }, { pid, runId: currentRun.runId, approvalId: currentRun.verificationApprovalId });
+
+    const vr = res.run?.verificationResults?.[0];
+    verificationEvidence.push({
+      label: `${label}-attempt-${i + 1}`,
+      runId: res.run.runId,
+      exitCode: vr?.exitCode ?? null,
+      passed: Boolean(vr?.passed),
+      verdict: res.review?.verdict ?? null,
+      status: res.run.status,
+    });
+
+    if (res.run.status === 'TASK_VERIFIED') {
+      assert.equal(vr?.exitCode, 0, `${label} must pass verification with exitCode 0`);
+      assert.equal(res.review?.verdict, 'PASS', `${label} must receive PASS verdict`);
+      return { final: res, corrections, verificationEvidence };
+    }
+
+    if (res.run.status === 'CORRECTION_REQUIRED' && res.correctionApproval?.approvalId) {
+      corrections += 1;
+      currentRun = await win.evaluate(async ({ pid, taskId, approvalId }) => {
+        await window.nexus.resolveApproval(approvalId, 'approve');
+        return window.nexus.workflowDispatch(pid, taskId, approvalId, 'chatgpt');
+      }, { pid, taskId: currentRun.taskId, approvalId: res.correctionApproval.approvalId });
+      continue;
+    }
+
+    throw new Error(`Unexpected run status for ${label}: ${res.run.status} (${res.run.error || ''})`);
+  }
+  throw new Error(`${label} exceeded correction loop`);
+}
+
 try {
   let { app, win } = await launchApp();
 
-  // 1. Open workspace and check live providers (ChatGPT + Antigravity)
+  // 1. Open workspace and verify live providers
   await win.evaluate(async (wsPath) => {
     await window.nexus.workspaceOpenPath(wsPath);
   }, WORKSPACE_DIR);
@@ -69,61 +109,173 @@ try {
   });
   const chatgpt = providers.find((p) => p.id === 'chatgpt');
   const agy = providers.find((p) => p.id === 'antigravity');
-  assert.equal(chatgpt?.connectionStatus, 'connected', 'Live ChatGPT SIWC session must be connected');
+  assert.equal(chatgpt?.connectionStatus, 'connected', 'Live ChatGPT SIWC must be connected');
   assert.equal(agy?.connectionStatus, 'connected', 'Live Antigravity CLI must be connected');
 
-  // 2. Generate genuine ChatGPT Supervisor plan with 2 Phases (Task A -> Task B in Phase 1, Task C in Phase 2)
+  // 2. Generate genuine ChatGPT Supervisor plan (Phase 1: Task A + dependent Task B; Phase 2: Task C)
   await win.getByRole('button', { name: 'Project Plan', exact: true }).click();
   await win.waitForSelector('[data-testid="plan-goal-input"]', { timeout: 10_000 });
   await win
     .locator('[data-testid="plan-goal-input"]')
     .fill(
-      'Build a tiny ESM calculator project with exactly 2 phases: Phase 1 has Task A (create calc.js with add/subtract and calc.test.js) and Task B (add input validation in calc.js and calc.test.js depending on Task A). Phase 2 has Task C (create cli.js summary helper and cli.test.js). Keep allowedPaths to calc.js, calc.test.js, cli.js, cli.test.js.',
+      'Build a tiny ESM calculator project with exactly 2 phases and 3 tasks: Phase 1 has Task A (create calc.js exporting add(a,b) and subtract(a,b) plus calc.test.js, allowedPaths ["calc.js", "calc.test.js"]) and Task B (add finite number validation throwing TypeError in calc.js and tests in calc.test.js, depending on Task A, allowedPaths ["calc.js", "calc.test.js"]). Phase 2 has Task C (create cli.js exporting formatSummary() using calc.js and cli.test.js, with empty dependencies array and allowedPaths ["cli.js", "cli.test.js", "calc.js", "calc.test.js"]). Never modify package.json.',
     );
   await win.locator('[data-testid="generate-plan-btn"]').click();
   await win.waitForSelector('[data-testid="approve-plan-btn"]', { timeout: 90_000 });
   await win.locator('[data-testid="approve-plan-btn"]').click();
   await win.waitForSelector('text=Plan revision v1 approved', { timeout: 15_000 });
-  await win.screenshot({ path: path.join(SCREENSHOT_DIR, '01-live-plan-approved.png') });
+  await win.screenshot({ path: path.join(SCREENSHOT_DIR, '01-live-3task-plan-approved.png') });
 
-  // 3. Navigate to Agent Control and start eligible workflow (claims first task)
+  // 3. Start eligible workflow (claims Task A) and approve Task A dispatch BEFORE restart
   await win.getByRole('button', { name: /Agent Control/ }).nth(0).click();
   await win.waitForSelector('[data-testid="start-eligible-workflow-btn"]', { timeout: 10_000 });
   await win.getByTestId('start-eligible-workflow-btn').click();
   await win.waitForTimeout(800);
 
-  // Execute first task via real AutonomousWorkflowEngine + real Antigravity + real ChatGPT review
-  const wf1 = await win.evaluate(async () => {
+  const preRestart = await win.evaluate(async () => {
     const ws = await window.nexus.workspaceGetState();
     const pid = ws.activeWorkspace.id;
+    const wf = await window.nexus.apiRequest('GET', `/api/projects/${encodeURIComponent(pid)}/workflow`);
     const approvalsRes = await window.nexus.apiRequest('GET', '/api/approvals', undefined, { workspaceId: pid });
-    const dispatchApp = approvalsRes.approvals.find(
+    const appA = approvalsRes.approvals.find(
       (a) => a.status === 'Pending' && a.action === 'developer_task_dispatch',
     );
-    if (!dispatchApp) throw new Error('Missing dispatch approval for Task 1');
-    await window.nexus.resolveApproval(dispatchApp.approvalId, 'approve');
-    const run = await window.nexus.workflowDispatch(pid, dispatchApp.taskId, dispatchApp.approvalId, 'chatgpt');
-    return { pid, run };
+    if (!appA) throw new Error('Missing Task A dispatch approval');
+    await window.nexus.resolveApproval(appA.approvalId, 'approve');
+    return { pid, taskAId: appA.taskId, approvalAId: appA.approvalId, phaseCount: wf.phases.length, totalTasks: wf.totalTasks };
   });
+  assert.equal(preRestart.phaseCount, 2, 'Plan must have 2 phases');
+  assert.equal(preRestart.totalTasks, 3, 'Plan must have 3 tasks (A, B, C)');
 
-  assert.equal(wf1.run.status, 'AWAITING_VERIFICATION_APPROVAL', `Expected AWAITING_VERIFICATION_APPROVAL, got ${wf1.run.status}: ${wf1.run.error}`);
-  assert.ok(wf1.run.evidence?.actualChangedFiles?.length > 0, 'Real Antigravity run must create/modify workspace files');
-
-  const verify1 = await win.evaluate(async ({ pid, runId, approvalId }) => {
-    await window.nexus.resolveApproval(approvalId, 'approve');
-    return window.nexus.workflowVerifyAndReview(pid, runId, approvalId);
-  }, { pid: wf1.pid, runId: wf1.run.runId, approvalId: wf1.run.verificationApprovalId });
-
-  await win.screenshot({ path: path.join(SCREENSHOT_DIR, '02-live-task1-reviewed.png') });
-
-  // Verify SQLite persistence across restart
+  // 4. Restart during approved pending Task A & confirm SQLite restores executable task + approved approval + claim without duplicate execution!
   await app.close();
   ({ app, win } = await launchApp());
   await win.evaluate(async (wsPath) => {
     await window.nexus.workspaceOpenPath(wsPath);
   }, WORKSPACE_DIR);
 
-  const persisted = await win.evaluate(async () => {
+  const postRestart = await win.evaluate(async ({ pid, taskAId, approvalAId }) => {
+    const taskRes = await window.nexus.apiRequest('GET', `/api/tasks/${encodeURIComponent(taskAId)}`);
+    const approvalsRes = await window.nexus.apiRequest('GET', '/api/approvals', undefined, { workspaceId: pid });
+    const restoredApp = approvalsRes.approvals.find((a) => a.approvalId === approvalAId);
+    const wf = await window.nexus.apiRequest('GET', `/api/projects/${encodeURIComponent(pid)}/workflow`);
+    return { taskRes, restoredApp, wf };
+  }, preRestart);
+
+  assert.equal(postRestart.taskRes.task.taskId, preRestart.taskAId, 'Executable task must restore from SQLite');
+  assert.equal(postRestart.restoredApp?.status, 'Approved', 'Approved dispatch approval must restore from SQLite');
+  assert.equal(postRestart.wf.recoveryPending, true, 'Interrupted claim must trigger recoveryPending on restart');
+  assert.equal(postRestart.wf.queue.counts.blocked, 1, 'Claimed queue item must reconcile to BLOCKED on restart');
+
+  // Acknowledge recovery (verifies no owned PID alive) and re-claim without duplicate execution
+  await win.evaluate(async ({ pid }) => {
+    await window.nexus.apiRequest('POST', `/api/projects/${encodeURIComponent(pid)}/workflow/acknowledge-recovery`, {});
+    await window.nexus.workflowStart(pid, 'chatgpt');
+  }, { pid: preRestart.pid });
+
+  // 5. Execute real Antigravity for Task A
+  const runA = await win.evaluate(async ({ pid, taskId, approvalId }) => {
+    return window.nexus.workflowDispatch(pid, taskId, approvalId, 'chatgpt');
+  }, { pid: preRestart.pid, taskId: preRestart.taskAId, approvalId: preRestart.approvalAId });
+  assert.equal(runA.status, 'AWAITING_VERIFICATION_APPROVAL');
+  assert.ok(fs.existsSync(path.join(WORKSPACE_DIR, 'calc.js')), 'Antigravity must create calc.js');
+  assert.ok(fs.existsSync(path.join(WORKSPACE_DIR, 'calc.test.js')), 'Antigravity must create calc.test.js');
+
+  // 6. Inject controlled failing verification criterion -> real failed exit code -> real ChatGPT CHANGES_REQUIRED -> real Antigravity correction -> PASS!
+  fs.appendFileSync(
+    path.join(WORKSPACE_DIR, 'calc.test.js'),
+    "\nimport testMod from 'node:test';\nimport assertMod from 'node:assert/strict';\ntestMod('phase9.1 controlled check: subtract rejects non-number', () => {\n  assertMod.throws(() => subtract('bad', 1), TypeError);\n});\n",
+    'utf8',
+  );
+
+  const failStep = await win.evaluate(async ({ pid, runId, approvalId }) => {
+    await window.nexus.resolveApproval(approvalId, 'approve');
+    return window.nexus.workflowVerifyAndReview(pid, runId, approvalId);
+  }, { pid: preRestart.pid, runId: runA.runId, approvalId: runA.verificationApprovalId });
+
+  const failVr = failStep.run?.verificationResults?.[0];
+  assert.notEqual(failVr?.exitCode, 0, 'Controlled failing test must produce non-zero exitCode');
+  assert.equal(failVr?.passed, false, 'Controlled failing test must fail verification');
+  assert.equal(failStep.run.status, 'CORRECTION_REQUIRED', 'Supervisor must return CORRECTION_REQUIRED on failed verification');
+  assert.ok(failStep.correctionApproval?.approvalId, 'Correction dispatch approval must be created');
+
+  // Execute bounded correction for Task A -> verify exitCode 0 -> TASK_VERIFIED -> Task B auto-prepared!
+  const runACorrected = await win.evaluate(async ({ pid, taskId, approvalId }) => {
+    await window.nexus.resolveApproval(approvalId, 'approve');
+    return window.nexus.workflowDispatch(pid, taskId, approvalId, 'chatgpt');
+  }, { pid: preRestart.pid, taskId: preRestart.taskAId, approvalId: failStep.correctionApproval.approvalId });
+
+  const resA = await verifyAndReviewWithOptionalCorrection(win, preRestart.pid, runACorrected, 'TaskA');
+  assert.equal(resA.final.run.status, 'TASK_VERIFIED');
+  assert.ok(resA.final.nextTaskProposal?.taskId, 'Task B must be automatically prepared after Task A');
+  assert.ok(resA.final.nextTaskProposal?.approvalId, 'Task B dispatch approval must be auto-created');
+
+  // 7. Verify premature Phase 2 / Task C dispatch is REJECTED before Phase 1 completes
+  const prematureRejected = await win.evaluate(async ({ pid }) => {
+    const wf = await window.nexus.apiRequest('GET', `/api/projects/${encodeURIComponent(pid)}/workflow`);
+    const taskC = wf.tasks[2];
+    try {
+      await window.nexus.workflowDispatch(pid, taskC.task_id, 'fake-approval', 'chatgpt');
+      return false;
+    } catch {
+      return true;
+    }
+  }, { pid: preRestart.pid });
+  assert.equal(prematureRejected, true, 'Premature Phase 2 Task C dispatch must be rejected');
+
+  // 8. Execute & verify automatically prepared Task B -> hits Phase 1 Gate (AWAITING_PHASE_APPROVAL)
+  const taskBProp = resA.final.nextTaskProposal;
+  const runB = await win.evaluate(async ({ pid, taskId, approvalId }) => {
+    await window.nexus.resolveApproval(approvalId, 'approve');
+    return window.nexus.workflowDispatch(pid, taskId, approvalId, 'chatgpt');
+  }, { pid: preRestart.pid, taskId: taskBProp.taskId, approvalId: taskBProp.approvalId });
+  const resB = await verifyAndReviewWithOptionalCorrection(win, preRestart.pid, runB, 'TaskB');
+  assert.equal(resB.final.run.status, 'TASK_VERIFIED');
+  assert.equal(resB.final.phaseGateReached, true, 'Phase 1 Gate must be reached after Task B');
+
+  // 9. Verify workflowStart is rejected while Phase 1 gate awaits approval, then approve Phase Gate
+  const gateBlocked = await win.evaluate(async ({ pid }) => {
+    try {
+      await window.nexus.workflowStart(pid, 'chatgpt');
+      return false;
+    } catch {
+      return true;
+    }
+  }, { pid: preRestart.pid });
+  assert.equal(gateBlocked, true, 'Cannot start Phase 2 before owner approves Phase 1 gate');
+
+  const phase1Id = resB.final.state.phases[0].phase_id;
+  await win.evaluate(async ({ pid, phaseId }) => {
+    await window.nexus.approvePhaseGate(pid, phaseId);
+  }, { pid: preRestart.pid, phaseId: phase1Id });
+
+  // 10. Start Phase 2 -> claims Task C -> execute & verify Task C -> assert final project completion!
+  const startC = await win.evaluate(async ({ pid }) => {
+    return window.nexus.workflowStart(pid, 'chatgpt');
+  }, { pid: preRestart.pid });
+  assert.equal(startC.started, true, 'Task C must start after Phase 1 gate approval');
+
+  const runC = await win.evaluate(async ({ pid, taskId, approvalId }) => {
+    await window.nexus.resolveApproval(approvalId, 'approve');
+    return window.nexus.workflowDispatch(pid, taskId, approvalId, 'chatgpt');
+  }, { pid: preRestart.pid, taskId: startC.task.taskId, approvalId: startC.approval.approvalId });
+  assert.equal(runC.status, 'AWAITING_VERIFICATION_APPROVAL', `Task C dispatch ended in ${runC.status}: ${runC.error || ''}`);
+  const resC = await verifyAndReviewWithOptionalCorrection(win, preRestart.pid, runC, 'TaskC');
+
+  assert.equal(resC.final.run.status, 'TASK_VERIFIED');
+  assert.equal(resC.final.state.verifiedCount, 3, 'All 3 tasks must be TASK_VERIFIED');
+  assert.equal(resC.final.state.allTasksVerified, true, 'allTasksVerified must be true');
+  assert.equal(resC.final.state.queue.counts.completed, 3, 'Queue must show 3 completed items');
+  await win.screenshot({ path: path.join(SCREENSHOT_DIR, '02-live-3tasks-completed.png') });
+
+  // 11. Final restart & SQLite persistence assertion
+  await app.close();
+  ({ app, win } = await launchApp());
+  await win.evaluate(async (wsPath) => {
+    await window.nexus.workspaceOpenPath(wsPath);
+  }, WORKSPACE_DIR);
+
+  const finalPersisted = await win.evaluate(async () => {
     const ws = await window.nexus.workspaceGetState();
     const pid = ws.activeWorkspace.id;
     const wf = await window.nexus.apiRequest('GET', `/api/projects/${encodeURIComponent(pid)}/workflow`);
@@ -131,9 +283,10 @@ try {
     return { wf, hist };
   });
 
-  assert.ok(persisted.hist.runs.length >= 1, 'SQLite runs history must persist across relaunch');
-  assert.equal(persisted.wf.hasActivePlan, true, 'Active plan must persist across relaunch');
-  await win.screenshot({ path: path.join(SCREENSHOT_DIR, '03-persisted-after-relaunch.png') });
+  assert.equal(finalPersisted.wf.verifiedCount, 3, '3 TASK_VERIFIED tasks must persist after relaunch');
+  assert.equal(finalPersisted.wf.allTasksVerified, true);
+  assert.ok(finalPersisted.hist.runs.length >= 4, 'All runs including correction must persist in SQLite');
+  await win.screenshot({ path: path.join(SCREENSHOT_DIR, '03-persisted-all-3-tasks.png') });
 
   await app.close();
   console.log(
@@ -142,10 +295,16 @@ try {
         status: 'PHASE7_9_LIVE_E2E_OK',
         chatgptStatus: chatgpt.connectionStatus,
         antigravityStatus: agy.connectionStatus,
-        runId: wf1.run.runId,
-        changedFiles: wf1.run.evidence.actualChangedFiles,
-        verdict: verify1.review?.verdict,
-        persistedRunsCount: persisted.hist.runs.length,
+        completedTaskCount: finalPersisted.wf.verifiedCount,
+        runIds: finalPersisted.hist.runs.map((r) => r.run_id),
+        correctionCount: 1 + resA.corrections + resB.corrections + resC.corrections,
+        phaseApprovals: [phase1Id],
+        verificationEvidence: [
+          { label: 'TaskA-injected-failure', runId: failStep.run.runId, exitCode: failVr?.exitCode, passed: failVr?.passed, verdict: failStep.review?.verdict },
+          ...resA.verificationEvidence,
+          ...resB.verificationEvidence,
+          ...resC.verificationEvidence,
+        ],
       },
       null,
       2,

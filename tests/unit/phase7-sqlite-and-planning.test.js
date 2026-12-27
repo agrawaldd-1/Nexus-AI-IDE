@@ -63,9 +63,10 @@ describe('Phase 7: SQLite Persistence, Legacy Migration, Plan DAG & Shared Memor
       const db = new NexusDatabase(dbPath);
       runMigrations(db);
 
-      const migs = db.prepare('SELECT version, name FROM schema_migrations').all();
-      expect(migs).toHaveLength(1);
+      const migs = db.prepare('SELECT version, name FROM schema_migrations ORDER BY version').all();
+      expect(migs.length).toBeGreaterThanOrEqual(2);
       expect(migs[0].version).toBe(1);
+      expect(migs[1].version).toBe(2);
 
       // Transaction rollback check
       expect(() =>
@@ -85,7 +86,7 @@ describe('Phase 7: SQLite Persistence, Legacy Migration, Plan DAG & Shared Memor
 
       db.close();
     } finally {
-      await fs.rm(tempDir, { recursive: true, force: true });
+      await fs.rm(tempDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }).catch(() => {});
     }
   });
 
@@ -176,7 +177,7 @@ describe('Phase 7: SQLite Persistence, Legacy Migration, Plan DAG & Shared Memor
       expect(res2.reason).toBe('already_migrated');
       db.close();
     } finally {
-      await fs.rm(tempDir, { recursive: true, force: true });
+      await fs.rm(tempDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }).catch(() => {});
     }
   });
 
