@@ -1,4 +1,5 @@
 import express from 'express';
+import { getSecurityAuditStatus } from '../core/security/security-audit-service.js';
 import {
   CreateConversationSchema,
   ProposeTaskSchema,
@@ -532,6 +533,10 @@ export function createApp(opts) {
   // Phase 9: Verification adapters, Gemini runtime discovery, and safe-boundary Supervisor switch
   app.get('/api/verification/adapters', (_req, res) => {
     res.json({ adapters: services.verificationAdapterRegistry.listAdapters() });
+  });
+
+  app.get('/api/security/audit', (_req, res) => {
+    res.json(getSecurityAuditStatus());
   });
 
   app.get('/api/providers/gemini/status', async (_req, res, next) => {
