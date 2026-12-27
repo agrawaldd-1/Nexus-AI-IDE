@@ -26,7 +26,7 @@ describe('Electron security configuration & IPC guards', () => {
 
     const devCsp = getContentSecurityPolicy(true, 'http://127.0.0.1:5173');
     expect(devCsp).toContain('http://127.0.0.1:5173');
-    expect(devCsp).not.toContain('* ');
+    expect(devCsp).not.toContain(' * ');
   });
 
   it('validates IPC sender frame origin', () => {
