@@ -4,7 +4,9 @@ import os from 'node:os';
 import path from 'node:path';
 
 function getDefaultLegacyPaths() {
-  const base = path.join(process.env.LOCALAPPDATA || os.homedir(), 'NexusAIIDE');
+  const base =
+    process.env.NEXUS_APP_DATA_DIR ||
+    path.join(process.env.LOCALAPPDATA || os.homedir(), 'NexusAIIDE');
   return {
     appStateFile: path.join(base, 'app-state', 'state.json'),
     conversationsFile: path.join(base, 'conversations', 'conversations.json'),

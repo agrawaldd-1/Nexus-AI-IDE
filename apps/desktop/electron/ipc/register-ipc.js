@@ -500,6 +500,10 @@ export function registerIpcHandlers({
     if (!active) {
       throw new Error('No active workspace open.');
     }
+    const mode = backend.services.workflowEngine.getMode(active.id);
+    if (mode === 'DISCUSSION' || mode === 'PAUSED' || mode === 'STOPPED') {
+      throw new Error(`Cannot start task while workflow mode is ${mode}.`);
+    }
     return backend.services.desktopTaskService.startAuthorizedTask({
       taskId,
       approvalId,
@@ -511,6 +515,13 @@ export function registerIpcHandlers({
   ipcMain.handle('nexus:run-verify', async (event, rawInput) => {
     verify(event);
     const { runId, approvalId } = RunVerifyIpcSchema.parse(rawInput);
+    const active = workspaceService.activeWorkspace;
+    if (active) {
+      const mode = backend.services.workflowEngine.getMode(active.id);
+      if (mode === 'DISCUSSION' || mode === 'PAUSED' || mode === 'STOPPED') {
+        throw new Error(`Cannot verify run while workflow mode is ${mode}.`);
+      }
+    }
     return backend.services.desktopTaskService.executeVerification({ runId, approvalId });
   });
 
@@ -647,5 +658,35 @@ export function registerIpcHandlers({
     verify(event);
     const { projectId, runId } = WorkflowCancelSchema.parse(rawInput);
     return backend.services.workflowEngine.cancelWorkflow(projectId, runId ?? null);
+  });
+
+  const PhaseApproveSchema = z.object({
+    projectId: z.string().min(1),
+    phaseId: z.string().min(1),
+  });
+
+  ipcMain.handle('nexus:phase-approve', async (event, rawInput) => {
+    verify(event);
+    const { projectId, phaseId } = PhaseApproveSchema.parse(rawInput);
+    const win = getWindow?.();
+    const res = await dialog.showMessageBox(win ?? undefined, {
+      type: 'question',
+      buttons: ['Cancel', 'Approve Phase Gate'],
+      defaultId: 0,
+      cancelId: 0,
+      noLink: true,
+      title: 'Nexus AI IDE — Approve Phase Gate',
+      message: `Approve phase gate "${phaseId}" and unlock the next phase?`,
+      detail: 'Only approve after reviewing all verified tasks in this phase.',
+    });
+    if (res.response !== 1) {
+      throw new Error('Phase gate approval canceled by owner.');
+    }
+    return backend.services.planService.approvePhaseGate({
+      projectId,
+      phaseId,
+      privilegedCaller: true,
+      ownerConfirmed: true,
+    });
   });
 }

@@ -23,6 +23,18 @@ const PHASE6_EVENT_TYPES = new Set([
   'CANCELLATION_REQUESTED',
   'CANCELLATION_VERIFIED',
   'PROJECT_RUN_COMPLETED',
+  'TASK_ASSIGNMENT',
+  'IMPLEMENTATION_STARTED',
+  'IMPLEMENTATION_RESULT',
+  'VERIFICATION_REQUEST',
+  'VERIFICATION_RESULT',
+  'REVIEW_REQUEST',
+  'REVIEW_RESULT',
+  'CORRECTION_REQUEST',
+  'TASK_COMPLETED',
+  'NEXT_TASK_PROPOSAL',
+  'PHASE_GATE',
+  'RUN_CANCELED',
 ]);
 
 export const useOrchestrationStore = create((set, get) => ({
@@ -148,6 +160,38 @@ export const useOrchestrationStore = create((set, get) => ({
     } catch (err) {
       set({ busyAction: null, error: err?.message ?? 'Verification failed.' });
       await get().refreshAll();
+      throw err;
+    }
+  },
+
+  async startWorkflowTask(projectId, taskId, approvalId, supervisorId = 'chatgpt') {
+    set({ busyAction: 'start', error: null });
+    try {
+      const run = await desktopApi.workflowDispatch(projectId, taskId, approvalId, supervisorId);
+      set((state) => ({
+        activeRun: run,
+        liveRuns: [run, ...state.liveRuns.filter((r) => r.runId !== run.runId)],
+        busyAction: null,
+      }));
+      await get().refreshAll(projectId);
+      return run;
+    } catch (err) {
+      set({ busyAction: null, error: err?.message ?? 'Failed to dispatch workflow task.' });
+      await get().refreshAll(projectId);
+      throw err;
+    }
+  },
+
+  async verifyAndReviewWorkflowRun(projectId, runId, verificationApprovalId) {
+    set({ busyAction: 'verify', error: null });
+    try {
+      const res = await desktopApi.workflowVerifyAndReview(projectId, runId, verificationApprovalId);
+      set({ activeRun: res.run, busyAction: null });
+      await get().refreshAll(projectId);
+      return res;
+    } catch (err) {
+      set({ busyAction: null, error: err?.message ?? 'Workflow verification/review failed.' });
+      await get().refreshAll(projectId);
       throw err;
     }
   },

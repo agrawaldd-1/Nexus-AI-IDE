@@ -75,4 +75,6 @@ contextBridge.exposeInMainWorld('nexus', {
     ipcRenderer.invoke('nexus:workflow-verify-review', { projectId, runId, verificationApprovalId }),
   workflowCancel: (projectId, runId) =>
     ipcRenderer.invoke('nexus:workflow-cancel', { projectId, runId }),
+  approvePhaseGate: (projectId, phaseId) =>
+    ipcRenderer.invoke('nexus:phase-approve', { projectId, phaseId }),
 });

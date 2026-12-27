@@ -18,15 +18,45 @@ export class DurableLockManager {
   /**
    * @param {string} [locksPath]
    */
-  constructor(locksPath = getDefaultLocksPath()) {
+  constructor(locksPath = getDefaultLocksPath(), opts = {}) {
     this.locksPath = path.resolve(locksPath);
-    fs.mkdirSync(path.dirname(this.locksPath), { recursive: true });
+    this.db = opts.db ?? null;
+    if (!this.db) {
+      fs.mkdirSync(path.dirname(this.locksPath), { recursive: true });
+    }
     /** @type {Map<string, object>} */
     this.locks = new Map();
     this._loadAndReconcile();
   }
 
   _persist() {
+    if (this.db) {
+      this.db.transaction(() => {
+        this.db.prepare('DELETE FROM workspace_locks').run();
+        const stmt = this.db.prepare(
+          `INSERT INTO workspace_locks (
+            workspace_id, workspace_path, run_id, task_id, owner_token,
+            pids_json, status, termination_verified, recovery_required, reason, acquired_at
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        );
+        for (const lock of this.locks.values()) {
+          stmt.run(
+            lock.workspaceId,
+            lock.workspacePath,
+            lock.runId,
+            lock.taskId,
+            lock.ownerToken,
+            JSON.stringify(lock.pids ?? []),
+            lock.status,
+            lock.terminationVerified == null ? null : lock.terminationVerified ? 1 : 0,
+            lock.recoveryRequired ? 1 : 0,
+            lock.reason ?? null,
+            lock.acquiredAt,
+          );
+        }
+      });
+      return;
+    }
     const payload = {
       schemaVersion: 1,
       locks: [...this.locks.values()],
@@ -37,6 +67,34 @@ export class DurableLockManager {
   }
 
   _loadAndReconcile() {
+    if (this.db) {
+      const rows = this.db.prepare('SELECT * FROM workspace_locks').all();
+      let dirty = false;
+      for (const r of rows) {
+        const lock = {
+          workspaceId: r.workspace_id,
+          workspacePath: r.workspace_path,
+          runId: r.run_id,
+          taskId: r.task_id,
+          ownerToken: r.owner_token,
+          pids: JSON.parse(r.pids_json || '[]'),
+          status: r.status,
+          terminationVerified: r.termination_verified == null ? null : Boolean(r.termination_verified),
+          recoveryRequired: Boolean(r.recovery_required),
+          reason: r.reason ?? null,
+          acquiredAt: r.acquired_at,
+        };
+        if (lock.status === 'ACTIVE') {
+          lock.status = 'BLOCKED_UNVERIFIED';
+          lock.recoveryRequired = true;
+          lock.reason = 'Interrupted by prior shutdown; process termination must be verified before releasing lock.';
+          dirty = true;
+        }
+        this.locks.set(lock.workspaceId, lock);
+      }
+      if (dirty) this._persist();
+      return;
+    }
     if (!fs.existsSync(this.locksPath)) return;
     try {
       const raw = JSON.parse(fs.readFileSync(this.locksPath, 'utf8'));

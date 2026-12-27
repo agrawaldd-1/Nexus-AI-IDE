@@ -46,7 +46,9 @@ export function createBackendServices(opts) {
     eventHub,
     workspaceService,
   });
-  const approvalService = opts.approvalService ?? new ApprovalService({ eventHub });
+  const approvalService = opts.approvalService ?? new ApprovalService({ eventHub, db });
+  const verificationAdapterRegistry = new VerificationAdapterRegistry();
+  const reviewEngine = new ReviewEngine({ db, adapterRegistry: verificationAdapterRegistry });
   const desktopTaskService =
     opts.desktopTaskService ??
     new DesktopTaskService({
@@ -55,11 +57,12 @@ export function createBackendServices(opts) {
       eventHub,
       workspaceService,
       runsDir: opts.runsDir,
+      db,
+      reviewEngine,
+      adapterRegistry: verificationAdapterRegistry,
     });
   const taskQueue = new TaskQueue({ db, planService });
   const protocolBus = new AgentProtocolBus({ db, eventHub });
-  const verificationAdapterRegistry = new VerificationAdapterRegistry();
-  const reviewEngine = new ReviewEngine({ db, adapterRegistry: verificationAdapterRegistry });
   const supervisorSwitchService = new SupervisorSwitchService({
     db,
     providerManager,

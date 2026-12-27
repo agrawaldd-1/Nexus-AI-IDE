@@ -42,11 +42,40 @@ export class TaskQueue {
       return { enqueued: [], skipped: 0 };
     }
 
+    const currentRev = active.plan.current_revision ?? 1;
+    // Cancel stale queue items referencing obsolete plan revisions
+    this.db
+      .prepare(
+        `UPDATE task_queue SET state = 'CANCELED', updated_at = ?
+         WHERE project_id = ? AND plan_revision != ? AND state IN ('QUEUED', 'BLOCKED')`,
+      )
+      .run(new Date().toISOString(), projectId, currentRev);
+
+    // Block enqueueing later phases if an earlier phase is awaiting phase gate approval
+    const phases = [...(active.phases ?? [])].sort((a, b) => a.ordinal - b.ordinal);
+    let blockedAfterOrdinal = Infinity;
+    for (const ph of phases) {
+      if (ph.status === 'AWAITING_PHASE_APPROVAL') {
+        blockedAfterOrdinal = ph.ordinal;
+        break;
+      }
+    }
+    const allowedPhaseIds = new Set();
+    for (const ph of phases) {
+      if (ph.ordinal <= blockedAfterOrdinal) {
+        const shortId = ph.phase_id.includes(':r') ? ph.phase_id.split(':').pop() : ph.phase_id;
+        allowedPhaseIds.add(shortId);
+        allowedPhaseIds.add(ph.phase_id);
+      }
+    }
+
     const depRows = this.db
       .prepare('SELECT task_id, depends_on_task_id, project_id FROM task_dependencies WHERE project_id = ?')
       .all(projectId);
 
-    const eligible = getEligibleTasks(active.tasks, depRows);
+    const eligible = getEligibleTasks(active.tasks, depRows).filter(
+      (t) => phases.length === 0 || allowedPhaseIds.has(t.phase_id),
+    );
     const now = new Date().toISOString();
     const enqueued = [];
     let skipped = 0;

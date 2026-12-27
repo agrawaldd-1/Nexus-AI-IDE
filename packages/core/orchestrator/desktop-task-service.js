@@ -73,11 +73,15 @@ function buildDeveloperPrompt(task, correction) {
 }
 
 function normalizeSeverity(sev) {
-  const s = String(sev || 'error').toLowerCase();
+  const s = String(sev ?? '').trim().toLowerCase();
   if (s === 'error' || s === 'warning' || s === 'suggestion') return s;
   if (s === 'critical' || s === 'high' || s === 'blocker') return 'error';
   if (s === 'medium') return 'warning';
-  return 'suggestion';
+  if (s === 'low' || s === 'info') return 'suggestion';
+  throw new ProviderError(`Malformed or unknown review severity: "${sev}".`, {
+    provider: 'supervisor',
+    code: 'malformed_review_severity',
+  });
 }
 
 function parseSupervisorReview(text, { taskId, runId, attempt, reviewerProvider }) {
@@ -145,11 +149,17 @@ export class DesktopTaskService {
     workspaceService,
     runsDir = getDefaultRunsDir(),
     lockManager,
+    db = null,
+    reviewEngine = null,
+    adapterRegistry = null,
   }) {
     this.providerManager = providerManager;
     this.approvalService = approvalService;
     this.eventHub = eventHub;
     this.workspaceService = workspaceService;
+    this.db = db;
+    this.reviewEngine = reviewEngine;
+    this.adapterRegistry = adapterRegistry;
     this.runsDir = path.resolve(runsDir);
     fs.mkdirSync(this.runsDir, { recursive: true });
     this.stateFile = path.join(this.runsDir, 'desktop-runs.json');
@@ -159,18 +169,71 @@ export class DesktopTaskService {
     /** @type {Map<string, object>} */
     this.runs = new Map();
     /** @type {DurableLockManager} */
-    this.lockManager = lockManager ?? new DurableLockManager(path.join(this.runsDir, 'workspace-locks.json'));
+    this.lockManager =
+      lockManager ?? new DurableLockManager(path.join(this.runsDir, 'workspace-locks.json'), { db: this.db });
     /** @type {Map<string, string>} */
     this.runLockTokens = new Map();
     /** @type {Map<string, AbortController>} */
     this.activeControllers = new Map();
+    /** @type {Map<string, Promise<void>>} */
+    this.activeRunPromises = new Map();
     /** @type {Set<string>} */
     this.inFlightRunOps = new Set();
 
     this._loadAndReconcile();
   }
 
+  async waitForRunIdle(runId) {
+    const p = this.activeRunPromises.get(runId);
+    if (p) await p;
+    return this.getRun(runId);
+  }
+
+  _persistToSqlite() {
+    if (!this.db) return;
+    this.db.transaction(() => {
+      const runStmt = this.db.prepare(
+        `INSERT INTO runs (
+          run_id, task_id, project_id, workspace_id, workspace_path,
+          supervisor_id, developer_id, attempt, status, verified_evidence_digest,
+          termination_verified, recovery_required, error, payload_json, started_at, ended_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        ON CONFLICT(run_id) DO UPDATE SET
+          attempt = excluded.attempt,
+          status = excluded.status,
+          verified_evidence_digest = excluded.verified_evidence_digest,
+          termination_verified = excluded.termination_verified,
+          recovery_required = excluded.recovery_required,
+          error = excluded.error,
+          payload_json = excluded.payload_json,
+          ended_at = excluded.ended_at`,
+      );
+      for (const r of this.runs.values()) {
+        runStmt.run(
+          r.runId,
+          r.taskId,
+          r.workspaceId,
+          r.workspaceId,
+          r.workspacePath ?? '',
+          r.supervisorId ?? 'chatgpt',
+          r.developerId ?? 'antigravity',
+          r.attempt ?? 1,
+          r.status,
+          r.verifiedEvidenceDigest ?? null,
+          r.terminationVerified == null ? null : r.terminationVerified ? 1 : 0,
+          r.recoveryRequired ? 1 : 0,
+          r.error ?? null,
+          JSON.stringify(r),
+          r.startedAt,
+          r.endedAt ?? null,
+        );
+      }
+    });
+  }
+
   _persist() {
+    this._persistToSqlite();
+    if (this.db) return; // SQLite is authoritative when db is configured
     const payload = {
       schemaVersion: 1,
       tasks: [...this.tasks.values()],
@@ -182,6 +245,32 @@ export class DesktopTaskService {
   }
 
   _loadAndReconcile() {
+    if (this.db) {
+      const runRows = this.db.prepare('SELECT payload_json FROM runs').all();
+      let dirty = false;
+      for (const row of runRows) {
+        try {
+          const r = JSON.parse(row.payload_json);
+          if (
+            r.status === 'IMPLEMENTING' ||
+            r.status === 'VERIFYING' ||
+            r.status === 'REVIEWING' ||
+            r.status === 'CANCELING'
+          ) {
+            r.status = 'BLOCKED';
+            r.recoveryRequired = true;
+            r.error = 'Interrupted by prior application shutdown; inspect workspace before retrying.';
+            r.endedAt = new Date().toISOString();
+            dirty = true;
+          }
+          this.runs.set(r.runId, r);
+        } catch {
+          // Skip corrupted row
+        }
+      }
+      if (dirty) this._persistToSqlite();
+      return;
+    }
     if (!fs.existsSync(this.stateFile)) return;
     try {
       const raw = JSON.parse(fs.readFileSync(this.stateFile, 'utf8'));
@@ -488,8 +577,21 @@ export class DesktopTaskService {
     recordEvent('TASK_QUEUED', { attempt: nextAttempt, title: task.title });
     recordEvent('DEVELOPER_STARTED', { provider: 'antigravity', workspacePath: task.workspacePath });
 
+    // Capture pre-execution dirty files and their hashes to detect modifications to already-dirty files
+    let preExistingDirtyHashes = {};
+    try {
+      const preEvidence = collectWorkspaceEvidence({
+        workspaceRoot: task.workspacePath,
+        taskSpec: task,
+      });
+      preExistingDirtyHashes = preEvidence?.fileHashes ?? {};
+    } catch {
+      preExistingDirtyHashes = {};
+    }
+    runRecord.preExistingDirtyHashes = preExistingDirtyHashes;
+
     // Execute Antigravity asynchronously so HTTP/IPC returns 202 immediately
-    (async () => {
+    const devPromise = (async () => {
       try {
         const prompt = buildDeveloperPrompt(task, task.lastCorrection ?? null);
         const turn = await devAdapter.sendTurn(
@@ -628,8 +730,10 @@ export class DesktopTaskService {
           }
         }
         this.activeControllers.delete(runId);
+        this.activeRunPromises.delete(runId);
       }
     })();
+    this.activeRunPromises.set(runId, devPromise);
 
     return structuredClone(runRecord);
   }
@@ -875,29 +979,79 @@ export class DesktopTaskService {
         reviewerProvider: runRecord.supervisorId || 'chatgpt',
       });
 
-      // Authoritative deterministic gate: never allow PASS if verification is missing, failed, stale, or out-of-scope!
+      // Compare pre-existing dirty file hashes vs post-execution hashes
+      const preHashes = runRecord.preExistingDirtyHashes ?? {};
+      const postHashes = evidence.fileHashes ?? {};
+      const preExistingUnchanged = [];
+      for (const [f, h] of Object.entries(preHashes)) {
+        if (postHashes[f] === h) {
+          preExistingUnchanged.push(f);
+        }
+      }
+
+      let gateResult = null;
+      if (this.reviewEngine) {
+        const manifest = this.reviewEngine.buildEvidenceManifest({
+          runId,
+          taskId: task.taskId,
+          workspaceRoot: task.workspacePath,
+          evidence,
+          preExistingDirtyFiles: preExistingUnchanged,
+          verificationResults: runRecord.verificationResults ?? [],
+        });
+        gateResult = this.reviewEngine.evaluateCompletionGates({
+          manifest,
+          verificationResults: runRecord.verificationResults ?? [],
+          reviewResult: review,
+        });
+        this.reviewEngine.recordReview({
+          runId,
+          taskId: task.taskId,
+          projectId: task.workspaceId,
+          reviewerProvider: runRecord.supervisorId || 'chatgpt',
+          evidenceDigest: runRecord.verifiedEvidenceDigest ?? evidence.snapshotDigest,
+          reviewResult: review,
+          gateResult,
+        });
+      }
+
+      // Authoritative deterministic gate: never allow PASS if verification is missing, failed, stale, out-of-scope, or ReviewEngine blocked!
       if (
         review.verdict === 'PASS' &&
-        (missingOrFailedRequired || verificationStale || evidence.outOfScopeChangedFiles?.length > 0)
+        (missingOrFailedRequired ||
+          verificationStale ||
+          evidence.outOfScopeChangedFiles?.length > 0 ||
+          (gateResult && !gateResult.passed))
       ) {
         review = {
           ...review,
           verdict: verificationStale ? 'BLOCKED' : 'CHANGES_REQUIRED',
           findings: [
             ...review.findings,
-            {
+            ...(gateResult?.blockingReasons ?? []).map((reason) => ({
               severity: 'error',
-              criterion: 'Deterministic verification gate',
+              criterion: 'Deterministic completion gate',
               path: evidence.actualChangedFiles[0] ?? '.',
-              evidence: verificationStale
-                ? 'Workspace files changed after verification (stale verification evidence).'
-                : missingOrFailedRequired
-                  ? 'Required deterministic verification command was missing or failed.'
-                  : 'Out-of-scope files modified.',
-              suggestedFix: verificationStale
-                ? 'Re-run isolated verification on the current workspace state.'
-                : 'Fix failing tests/implementation within allowedPaths.',
-            },
+              evidence: reason,
+              suggestedFix: 'Address blocking review/verification gate findings.',
+            })),
+            ...(missingOrFailedRequired || verificationStale || evidence.outOfScopeChangedFiles?.length > 0
+              ? [
+                  {
+                    severity: 'error',
+                    criterion: 'Deterministic verification gate',
+                    path: evidence.actualChangedFiles[0] ?? '.',
+                    evidence: verificationStale
+                      ? 'Workspace files changed after verification (stale verification evidence).'
+                      : missingOrFailedRequired
+                        ? 'Required deterministic verification command was missing or failed.'
+                        : 'Out-of-scope files modified.',
+                    suggestedFix: verificationStale
+                      ? 'Re-run isolated verification on the current workspace state.'
+                      : 'Fix failing tests/implementation within allowedPaths.',
+                  },
+                ]
+              : []),
           ],
           correctionPrompt: verificationStale
             ? null

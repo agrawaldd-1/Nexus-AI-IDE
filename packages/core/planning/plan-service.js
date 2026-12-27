@@ -232,6 +232,28 @@ export class PlanService {
     }
 
     const planRow = this.db.prepare('SELECT * FROM plans WHERE plan_id = ?').get(planId);
+    // Prevent plan activation while an active write operation is in progress for this project
+    const activeQueue = this.db
+      .prepare("SELECT task_id FROM task_queue WHERE project_id = ? AND state IN ('CLAIMED', 'RUNNING') LIMIT 1")
+      .get(planRow.project_id);
+    if (activeQueue) {
+      throw new PermissionDeniedError(
+        `Cannot activate revised plan while task "${activeQueue.task_id}" is active.`,
+        { provider: 'planning', code: 'active_write_in_progress' },
+      );
+    }
+    const activeRun = this.db
+      .prepare(
+        "SELECT run_id FROM runs WHERE project_id = ? AND status IN ('IMPLEMENTING', 'VERIFYING', 'REVIEWING', 'CANCELING') LIMIT 1",
+      )
+      .get(planRow.project_id);
+    if (activeRun) {
+      throw new PermissionDeniedError(
+        `Cannot activate revised plan while run "${activeRun.run_id}" is active.`,
+        { provider: 'planning', code: 'active_write_in_progress' },
+      );
+    }
+
     const proposal = ProjectPlanProposalSchema.parse(JSON.parse(revRow.spec_json));
     validateTaskDependencyGraph({
       projectId: planRow.project_id,
@@ -260,13 +282,32 @@ export class PlanService {
         )
         .run(planId, revision, now, planRow.project_id);
 
-      // Invalidate any older unconsumed approvals for this project's tasks upon revision change
+      // Invalidate any older unconsumed approvals and stale queued items for this project upon revision change
       this.db
         .prepare(
           `UPDATE approvals SET status = 'Canceled', resolved_at = ?
            WHERE workspace_id = ? AND status IN ('Pending', 'Approved')`,
         )
         .run(now, planRow.project_id);
+      this.db
+        .prepare(
+          `UPDATE task_queue SET state = 'CANCELED', updated_at = ?
+           WHERE project_id = ? AND plan_revision < ? AND state IN ('QUEUED', 'BLOCKED')`,
+        )
+        .run(now, planRow.project_id, revision);
+
+      // Mark obsolete tasks from previous revisions that are not in the new revision without deleting history
+      const newTaskIds = new Set(proposal.tasks.map((t) => t.taskId));
+      const oldTasks = this.db
+        .prepare('SELECT task_id FROM tasks WHERE project_id = ? AND plan_id = ?')
+        .all(planRow.project_id, planId);
+      for (const oldT of oldTasks) {
+        if (!newTaskIds.has(oldT.task_id)) {
+          this.db
+            .prepare("UPDATE tasks SET status = 'OBSOLETE', updated_at = ? WHERE task_id = ? AND project_id = ?")
+            .run(now, oldT.task_id, planRow.project_id);
+        }
+      }
 
       // Materialize phases
       for (const ph of proposal.phases) {
@@ -282,10 +323,18 @@ export class PlanService {
       // Materialize tasks + immutable task_revisions + dependencies + criteria + verification specs
       for (const t of proposal.tasks) {
         const existingTask = this.db
-          .prepare('SELECT * FROM tasks WHERE task_id = ?')
-          .get(t.taskId);
+          .prepare('SELECT * FROM tasks WHERE task_id = ? AND project_id = ?')
+          .get(t.taskId, planRow.project_id);
         const taskRev = existingTask ? existingTask.task_revision + 1 : 1;
-        const nextStatus = existingTask?.status === 'TASK_VERIFIED' ? 'TASK_VERIFIED' : 'READY';
+        // Never inherit TASK_VERIFIED across plan revisions
+        const nextStatus = 'READY';
+
+        // Invalidate prior verification results for revised tasks
+        if (existingTask) {
+          this.db
+            .prepare('DELETE FROM verification_results WHERE task_id = ?')
+            .run(t.taskId);
+        }
 
         this.db
           .prepare(
@@ -376,8 +425,8 @@ export class PlanService {
       .prepare('SELECT * FROM phases WHERE plan_id = ? AND plan_revision = ? ORDER BY ordinal ASC')
       .all(planId, plan.current_revision);
     const tasks = this.db
-      .prepare('SELECT * FROM tasks WHERE plan_id = ? ORDER BY created_at ASC')
-      .all(planId)
+      .prepare('SELECT * FROM tasks WHERE plan_id = ? AND plan_revision = ? ORDER BY created_at ASC')
+      .all(planId, plan.current_revision)
       .map((t) => ({
         ...t,
         allowedPaths: JSON.parse(t.allowed_paths_json),
@@ -412,5 +461,45 @@ export class PlanService {
     return this.db
       .prepare('SELECT * FROM task_dependencies WHERE task_id = ?')
       .all(taskId);
+  }
+
+  approvePhaseGate({ projectId, phaseId, privilegedCaller = false, ownerConfirmed = false }) {
+    if (!privilegedCaller || !ownerConfirmed) {
+      throw new PermissionDeniedError(
+        'Phase gate approval requires privileged IPC and explicit owner confirmation.',
+        { provider: 'planning', code: 'owner_confirmation_required' },
+      );
+    }
+    const active = this.getActivePlanForProject(projectId);
+    if (!active?.plan) {
+      const err = new Error('No active plan found for project.');
+      err.status = 404;
+      throw err;
+    }
+    const scopedId = phaseId.includes(':r')
+      ? phaseId
+      : `${active.plan.plan_id}:r${active.plan.current_revision}:${phaseId}`;
+    const phase = this.db
+      .prepare('SELECT * FROM phases WHERE phase_id = ? AND plan_id = ?')
+      .get(scopedId, active.plan.plan_id);
+    if (!phase) {
+      const err = new Error(`Phase "${phaseId}" not found.`);
+      err.status = 404;
+      throw err;
+    }
+    const shortId = scopedId.split(':').pop();
+    const phaseTasks = active.tasks.filter(
+      (t) => t.phase_id === shortId || t.phase_id === scopedId,
+    );
+    if (phaseTasks.some((t) => t.status !== 'TASK_VERIFIED')) {
+      throw new PermissionDeniedError(
+        'Cannot approve phase gate while tasks in this phase remain unverified.',
+        { provider: 'planning', code: 'phase_tasks_incomplete' },
+      );
+    }
+    this.db
+      .prepare("UPDATE phases SET status = 'APPROVED' WHERE phase_id = ?")
+      .run(scopedId);
+    return this.getPlanDetails(active.plan.plan_id);
   }
 }

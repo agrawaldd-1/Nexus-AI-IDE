@@ -92,14 +92,97 @@ export class ApprovalService {
   constructor(opts = {}) {
     this.eventHub = opts.eventHub ?? null;
     this.nowFn = opts.nowFn ?? (() => Date.now());
+    this.db = opts.db ?? null;
     /** @type {Map<string, z.infer<typeof ApprovalRecordSchema>>} */
     this.approvals = new Map();
+    if (this.db) {
+      this._loadFromDb();
+    }
+  }
+
+  _rowToRecord(r) {
+    return {
+      approvalId: r.approval_id,
+      taskId: r.task_id,
+      runId: r.run_id ?? null,
+      planRevision: Number(r.plan_revision),
+      requestingAgent: r.requesting_agent,
+      workspaceId: r.workspace_id,
+      workspacePath: r.workspace_path,
+      action: r.action,
+      affectedPaths: JSON.parse(r.affected_paths_json || '[]'),
+      commandOrOperation: r.command_or_operation,
+      commandArgs: JSON.parse(r.command_args_json || '[]'),
+      actionDigest: r.action_digest,
+      reason: r.reason,
+      risk: r.risk,
+      createdAt: r.created_at,
+      expiresAt: r.expires_at,
+      status: r.status,
+      ownerConfirmed: Boolean(r.owner_confirmed),
+      confirmationMethod: r.confirmation_method || 'none',
+      resolvedAt: r.resolved_at ?? null,
+      consumedAt: r.consumed_at ?? null,
+    };
+  }
+
+  _loadFromDb() {
+    const rows = this.db.prepare('SELECT * FROM approvals').all();
+    for (const r of rows) {
+      const rec = this._rowToRecord(r);
+      this._expireIfNeeded(rec);
+      this.approvals.set(rec.approvalId, rec);
+    }
+  }
+
+  _persistToDb(rec) {
+    if (!this.db) return;
+    this.db
+      .prepare(
+        `INSERT INTO approvals (
+          approval_id, task_id, run_id, plan_revision, requesting_agent,
+          workspace_id, workspace_path, action, affected_paths_json,
+          command_or_operation, command_args_json, action_digest, reason,
+          risk, status, owner_confirmed, confirmation_method,
+          created_at, expires_at, resolved_at, consumed_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        ON CONFLICT(approval_id) DO UPDATE SET
+          status = excluded.status,
+          owner_confirmed = excluded.owner_confirmed,
+          confirmation_method = excluded.confirmation_method,
+          resolved_at = excluded.resolved_at,
+          consumed_at = excluded.consumed_at`,
+      )
+      .run(
+        rec.approvalId,
+        rec.taskId,
+        rec.runId ?? null,
+        rec.planRevision,
+        rec.requestingAgent,
+        rec.workspaceId,
+        rec.workspacePath,
+        rec.action,
+        JSON.stringify(rec.affectedPaths),
+        rec.commandOrOperation,
+        JSON.stringify(rec.commandArgs),
+        rec.actionDigest,
+        rec.reason,
+        rec.risk,
+        rec.status,
+        rec.ownerConfirmed ? 1 : 0,
+        rec.confirmationMethod,
+        rec.createdAt,
+        rec.expiresAt,
+        rec.resolvedAt ?? null,
+        rec.consumedAt ?? null,
+      );
   }
 
   _expireIfNeeded(record) {
     if (record.status === 'Pending' && this.nowFn() > Date.parse(record.expiresAt)) {
       record.status = 'Expired';
       record.resolvedAt = new Date(this.nowFn()).toISOString();
+      this._persistToDb(record);
     }
     return record;
   }
@@ -157,6 +240,7 @@ export class ApprovalService {
       consumedAt: null,
     });
     this.approvals.set(record.approvalId, record);
+    this._persistToDb(record);
     this.eventHub?.publish('APPROVAL_REQUIRED', {
       approvalId: record.approvalId,
       taskId: record.taskId,
@@ -236,6 +320,7 @@ export class ApprovalService {
     rec.ownerConfirmed = decision === 'approve';
     rec.confirmationMethod = decision === 'approve' ? String(confirmationMethod) : 'denied';
     rec.resolvedAt = new Date(this.nowFn()).toISOString();
+    this._persistToDb(rec);
     this.eventHub?.publish('APPROVAL_RESOLVED', {
       approvalId: rec.approvalId,
       taskId: rec.taskId,
@@ -262,6 +347,7 @@ export class ApprovalService {
       expectedCommandOrOperation,
       expectedCommandArgs,
       expectedAffectedPaths,
+      intent = null,
     },
   ) {
     if (!approvalId) {
@@ -369,8 +455,41 @@ export class ApprovalService {
       });
     }
 
+    const consumedAt = new Date(this.nowFn()).toISOString();
+    if (this.db) {
+      this.db.transaction(() => {
+        const info = this.db
+          .prepare(
+            `UPDATE approvals
+             SET status = 'Consumed', consumed_at = ?
+             WHERE approval_id = ? AND status = 'Approved' AND owner_confirmed = 1`,
+          )
+          .run(consumedAt, rec.approvalId);
+        if (info.changes !== 1) {
+          throw new PermissionDeniedError('Approval consumption conflict or replay blocked in SQLite.', {
+            provider: 'approval',
+            code: 'approval_replay_blocked',
+          });
+        }
+        if (intent) {
+          this.db
+            .prepare(
+              `INSERT INTO operation_intents (intent_id, run_id, task_id, operation_type, status, payload_json, created_at, completed_at)
+               VALUES (?, ?, ?, ?, 'STARTED', ?, ?, NULL)`,
+            )
+            .run(
+              intent.intentId ?? `int-${crypto.randomUUID()}`,
+              intent.runId ?? rec.runId ?? `pending-${rec.taskId}`,
+              rec.taskId,
+              intent.operationType,
+              JSON.stringify(intent.payload ?? {}),
+              consumedAt,
+            );
+        }
+      });
+    }
     rec.status = 'Consumed';
-    rec.consumedAt = new Date(this.nowFn()).toISOString();
+    rec.consumedAt = consumedAt;
     return structuredClone(rec);
   }
 
@@ -380,6 +499,7 @@ export class ApprovalService {
       if (rec.taskId === taskId && (rec.status === 'Pending' || rec.status === 'Approved')) {
         rec.status = 'Canceled';
         rec.resolvedAt = new Date(this.nowFn()).toISOString();
+        this._persistToDb(rec);
         count += 1;
       }
     }

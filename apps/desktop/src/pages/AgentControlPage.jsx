@@ -51,7 +51,9 @@ export function AgentControlPage() {
     selectRun,
     resolveApproval,
     startApprovedTask,
+    startWorkflowTask,
     verifyRun,
+    verifyAndReviewWorkflowRun,
     reviewRun,
     cancelRun,
   } = useOrchestrationStore();
@@ -99,18 +101,58 @@ export function AgentControlPage() {
       activeRun.status === 'VERIFYING' ||
       activeRun.status === 'REVIEWING');
 
+  const isPlannedTask = (taskId) =>
+    Boolean(workflowState?.hasActivePlan && workflowState?.tasks?.some((t) => t.task_id === taskId));
+
+  const awaitingPhaseGate = workflowState?.phases?.find(
+    (ph) => ph.status === 'AWAITING_PHASE_APPROVAL',
+  );
+
   const handleApproveAndStart = async (approval) => {
     await resolveApproval(approval.approvalId, 'approve');
-    await startApprovedTask(
-      approval.taskId,
-      approval.approvalId,
-      settings.defaultSupervisor || 'chatgpt',
-    );
+    if (isPlannedTask(approval.taskId) && activeWorkspace?.id) {
+      await startWorkflowTask(
+        activeWorkspace.id,
+        approval.taskId,
+        approval.approvalId,
+        settings.defaultSupervisor || 'chatgpt',
+      );
+      await loadWorkflowState();
+    } else {
+      await startApprovedTask(
+        approval.taskId,
+        approval.approvalId,
+        settings.defaultSupervisor || 'chatgpt',
+      );
+    }
   };
 
   const handleApproveAndVerify = async (approval) => {
     await resolveApproval(approval.approvalId, 'approve');
-    await verifyRun(activeRun.runId, approval.approvalId);
+    if (isPlannedTask(activeRun?.taskId) && activeWorkspace?.id) {
+      await verifyAndReviewWorkflowRun(
+        activeWorkspace.id,
+        activeRun.runId,
+        approval.approvalId,
+      );
+      await loadWorkflowState();
+    } else {
+      await verifyRun(activeRun.runId, approval.approvalId);
+    }
+  };
+
+  const handleApprovePhaseGate = async () => {
+    if (!activeWorkspace?.id || !awaitingPhaseGate) return;
+    setWorkflowBusy(true);
+    setWorkflowError('');
+    try {
+      await desktopApi.approvePhaseGate(activeWorkspace.id, awaitingPhaseGate.phase_id);
+      await Promise.all([refreshAll(activeWorkspace.id), loadWorkflowState()]);
+    } catch (err) {
+      setWorkflowError(err?.message || 'Failed to approve phase gate.');
+    } finally {
+      setWorkflowBusy(false);
+    }
   };
 
   const handleWorkflowStart = async () => {
@@ -265,6 +307,17 @@ export function AgentControlPage() {
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
+            {awaitingPhaseGate && (
+              <button
+                type="button"
+                data-testid="approve-phase-gate-btn"
+                disabled={workflowBusy}
+                onClick={handleApprovePhaseGate}
+                className="rounded-lg bg-emerald-500 px-3 py-1.5 text-xs font-semibold text-[#081217] hover:bg-emerald-400"
+              >
+                Approve Phase Gate ({awaitingPhaseGate.title})
+              </button>
+            )}
             {workflowState.recoveryPending && (
               <button
                 type="button"

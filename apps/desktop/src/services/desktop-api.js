@@ -106,6 +106,8 @@ export const desktopApi = {
     getBridge().workflowVerifyAndReview(projectId, runId, verificationApprovalId),
   workflowCancel: (projectId, runId) =>
     getBridge().workflowCancel(projectId, runId),
+  approvePhaseGate: (projectId, phaseId) =>
+    getBridge().approvePhaseGate(projectId, phaseId),
 
   // Phase 9: Verification adapters, Gemini status, Supervisor safe-boundary switch
   getVerificationAdapters: () => getBridge().apiRequest('GET', '/api/verification/adapters'),

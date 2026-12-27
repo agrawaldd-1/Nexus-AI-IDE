@@ -129,24 +129,78 @@ export class AutonomousWorkflowEngine {
       .all(wsId);
   }
 
+  _isPidAlive(pid) {
+    if (!Number.isInteger(pid) || pid <= 0) return false;
+    try {
+      process.kill(pid, 0);
+      return true;
+    } catch (err) {
+      return err?.code === 'EPERM';
+    }
+  }
+
   acknowledgeRecovery(projectId, recoveryId = null) {
     const planData = this.planService.getActivePlanForProject(projectId);
     const wsId = planData?.plan?.workspace_id ?? planData?.plan?.project_id ?? projectId;
-    const now = new Date().toISOString();
-    const info = recoveryId
+
+    // Verify no owned processes are still alive before resolving recovery
+    const lock = this.desktopTaskService.lockManager?.getLock(wsId);
+    if (lock?.pids?.some((p) => this._isPidAlive(p))) {
+      throw new PermissionDeniedError(
+        'Cannot acknowledge recovery while owned execution processes are still running. Cancel/terminate processes first.',
+        { provider: 'orchestrator', code: 'process_still_alive' },
+      );
+    }
+
+    const activePids = this.db
+      .prepare('SELECT pid FROM process_ownership WHERE ended_at IS NULL')
+      .all()
+      .map((r) => r.pid);
+    if (activePids.some((p) => this._isPidAlive(p))) {
+      throw new PermissionDeniedError(
+        'Cannot acknowledge recovery while owned child processes are still alive.',
+        { provider: 'orchestrator', code: 'process_still_alive' },
+      );
+    }
+
+    const targetRecords = recoveryId
       ? this.db
-          .prepare('UPDATE recovery_records SET resolved = 1, resolved_at = ? WHERE recovery_id = ? AND workspace_id = ?')
-          .run(now, recoveryId, wsId)
+          .prepare('SELECT * FROM recovery_records WHERE recovery_id = ? AND workspace_id = ? AND resolved = 0')
+          .all(recoveryId, wsId)
       : this.db
-          .prepare('UPDATE recovery_records SET resolved = 1, resolved_at = ? WHERE workspace_id = ? AND resolved = 0')
-          .run(now, wsId);
+          .prepare('SELECT * FROM recovery_records WHERE workspace_id = ? AND resolved = 0')
+          .all(wsId);
 
-    // Also allow blocked queue items for this project to be re-queued if acknowledged
-    this.db
-      .prepare("UPDATE task_queue SET state = 'QUEUED', claim_owner = NULL, claim_expires_at = NULL, updated_at = ? WHERE project_id = ? AND state = 'BLOCKED'")
-      .run(now, projectId);
+    if (targetRecords.length === 0) {
+      return { resolved: 0 };
+    }
 
-    return { resolved: info.changes };
+    const now = new Date().toISOString();
+    const currentRev = planData?.plan?.current_revision ?? 1;
+
+    this.db.transaction(() => {
+      for (const rec of targetRecords) {
+        this.db
+          .prepare('UPDATE recovery_records SET resolved = 1, resolved_at = ? WHERE recovery_id = ?')
+          .run(now, rec.recovery_id);
+
+        // Only requeue the specific task associated with this recovery record if its plan revision is current
+        const matchTaskId = rec.run_id?.startsWith('interrupted-')
+          ? rec.run_id.slice('interrupted-'.length)
+          : null;
+        if (matchTaskId) {
+          this.db
+            .prepare(
+              `UPDATE task_queue
+               SET state = 'QUEUED', claim_owner = NULL, claim_expires_at = NULL, updated_at = ?
+               WHERE project_id = ? AND task_id = ? AND plan_revision = ? AND state = 'BLOCKED'`,
+            )
+            .run(now, projectId, matchTaskId, currentRev);
+        }
+      }
+    });
+
+    return { resolved: targetRecords.length };
   }
 
   getProjectWorkflowState(projectId) {
@@ -356,6 +410,16 @@ export class AutonomousWorkflowEngine {
       throw err;
     }
 
+    const pendingPhaseGate = (activePlan.phases ?? []).find(
+      (ph) => ph.status === 'AWAITING_PHASE_APPROVAL',
+    );
+    if (pendingPhaseGate) {
+      throw new PermissionDeniedError(
+        `Phase gate approval required for "${pendingPhaseGate.title}" before advancing to the next phase.`,
+        { provider: 'orchestrator', code: 'phase_gate_approval_required' },
+      );
+    }
+
     const project = this.db.prepare('SELECT * FROM projects WHERE project_id = ?').get(projectId);
     const resolvedWorkspacePath = workspacePath ?? project?.workspace_path;
 
@@ -408,7 +472,34 @@ export class AutonomousWorkflowEngine {
    * and emit protocol events.
    */
   async executeApprovedTaskDispatch(projectId, { taskId, approvalId, supervisorProvider = 'chatgpt' }) {
+    const mode = this.getMode(projectId);
+    if (mode === 'DISCUSSION' || mode === 'PAUSED' || mode === 'STOPPED') {
+      throw new PermissionDeniedError(`Cannot dispatch task while workflow mode is ${mode}.`, {
+        provider: 'orchestrator',
+        code: 'workflow_mode_blocked',
+      });
+    }
+
     const activePlan = this.planService.getActivePlanForProject(projectId);
+    const planTask = activePlan?.tasks?.find((t) => t.task_id === taskId);
+    if (!planTask || planTask.plan_revision !== activePlan?.plan?.current_revision) {
+      throw new PermissionDeniedError(`Task "${taskId}" does not belong to the active approved plan revision.`, {
+        provider: 'orchestrator',
+        code: 'stale_plan_task',
+      });
+    }
+
+    // Re-verify dependency readiness at dispatch time
+    const byId = new Map((activePlan.tasks ?? []).map((t) => [t.task_id, t]));
+    for (const depId of planTask.dependencies ?? []) {
+      if (byId.get(depId)?.status !== 'TASK_VERIFIED') {
+        throw new PermissionDeniedError(
+          `Cannot dispatch "${taskId}": dependency "${depId}" is not TASK_VERIFIED.`,
+          { provider: 'orchestrator', code: 'dependency_not_verified' },
+        );
+      }
+    }
+
     const queueStatus = this.taskQueue.getQueueStatus(projectId);
     const claimed = queueStatus.items.find(
       (i) => i.task_id === taskId && (i.state === 'CLAIMED' || i.state === 'RUNNING'),
@@ -434,15 +525,25 @@ export class AutonomousWorkflowEngine {
         { expectedProjectId: projectId },
       );
 
-      const run = await this.desktopTaskService.startAuthorizedTask({
+      let run = await this.desktopTaskService.startAuthorizedTask({
         taskId,
         workspaceId: activePlan?.plan?.workspace_id ?? activePlan?.plan?.project_id ?? projectId,
         approvalId,
         supervisorProvider,
       });
 
-      const planTask = activePlan?.tasks?.find((t) => t.task_id === taskId);
+      // Wait until Antigravity actually finishes before recording IMPLEMENTATION_RESULT or completing intent!
+      run = await this.desktopTaskService.waitForRunIdle(run.runId);
+
       this._syncRunToSqlite(projectId, planTask, run);
+      if (run.status === 'FAILED' || run.status === 'BLOCKED' || run.status === 'CANCELED') {
+        this._completeIntent(intentId, 'FAILED');
+        if (claimed) {
+          this.taskQueue.blockQueueItem(claimed.queue_item_id);
+        }
+        return run;
+      }
+
       this._completeIntent(intentId, 'COMPLETED');
 
       this.protocolBus.emit(
@@ -616,7 +717,7 @@ export class AutonomousWorkflowEngine {
         { expectedProjectId: projectId },
       );
 
-      // Check if current phase is completely verified -> stop at PHASE_GATE
+      // Check if current phase is completely verified -> persist PHASE_GATE if more phases exist
       const refreshedPlan = this.planService.getActivePlanForProject(projectId);
       const currentPhaseTasks = (refreshedPlan?.tasks ?? []).filter(
         (t) => t.phase_id === planTask?.phase_id,
@@ -626,6 +727,17 @@ export class AutonomousWorkflowEngine {
         currentPhaseTasks.every((t) => t.status === 'TASK_VERIFIED')
       ) {
         phaseGateReached = true;
+        const scopedPhase = (refreshedPlan?.phases ?? []).find(
+          (ph) => ph.phase_id === planTask?.phase_id || ph.phase_id.endsWith(`:${planTask?.phase_id}`),
+        );
+        const hasLaterPhase = (refreshedPlan?.phases ?? []).some(
+          (ph) => scopedPhase && ph.ordinal > scopedPhase.ordinal,
+        );
+        if (scopedPhase) {
+          this.db
+            .prepare('UPDATE phases SET status = ? WHERE phase_id = ?')
+            .run(hasLaterPhase ? 'AWAITING_PHASE_APPROVAL' : 'COMPLETED', scopedPhase.phase_id);
+        }
         this.protocolBus.emit(
           {
             type: 'PHASE_GATE',
@@ -635,7 +747,12 @@ export class AutonomousWorkflowEngine {
             workspaceId: run.workspaceId,
             planId: refreshedPlan?.plan?.plan_id ?? null,
             planRevision: refreshedPlan?.plan?.current_revision ?? 1,
-            payload: { phaseId: planTask?.phase_id, reason: 'All tasks in phase verified.' },
+            payload: {
+              phaseId: planTask?.phase_id,
+              scopedPhaseId: scopedPhase?.phase_id ?? null,
+              requiresPhaseApproval: hasLaterPhase,
+              reason: 'All tasks in phase verified.',
+            },
           },
           { expectedProjectId: projectId },
         );
