@@ -67,3 +67,28 @@
 ## Residual Limitations
 - **OS/Container Verification Isolation:** Docker Desktop is stopped (`DOCKER_UNAVAILABLE`), so container-based isolation is unavailable on this host. Verification remains strictly restricted to privileged registered disposable fixtures (`FixtureRegistry`) + `node --permission`.
 - **Gemini & Claude Supervisors:** Both remain `unavailable` on this host (`where.exe gemini` not found; Claude adapter scheduled for a later phase). No cookies, Antigravity tokens, or paid API fallbacks are used.
+
+---
+
+# Phase 9.1 Implementation Report (2026-12-27)
+
+## Summary
+- **SQLite Authoritative State:** Migrated `ApprovalService` (with transactional `consumeApproval` + `operation_intents` insertion), `DurableLockManager` (`workspace_locks`), and `DesktopTaskService` (`runs`) to SQLite (`NexusDatabase`), and fixed `legacy-migrator.js` to respect `NEXUS_APP_DATA_DIR`.
+- **Desktop UI -> `AutonomousWorkflowEngine`:** Connected `AgentControlPage.jsx` and `orchestration-store.js` to `workflowDispatch` (`executeApprovedTaskDispatch`), `workflowVerifyAndReview` (`verifyAndReviewRun`), and `approvePhaseGate` (`nexus:phase-approve`) for planned tasks while preserving standalone manually proposed tasks.
+- **Async Completion Sync:** `executeApprovedTaskDispatch()` now awaits `desktopTaskService.waitForRunIdle(runId)` before emitting `IMPLEMENTATION_RESULT` or completing `operation_intents`.
+- **Plan Revision Integrity & Phase Gates:** `PlanService.approvePlanRevision()` blocks activation during active writes, prevents `TASK_VERIFIED` inheritance across revisions, invalidates stale approvals/verification results/queue items, and marks obsolete tasks `'OBSOLETE'`. Persisted `AWAITING_PHASE_APPROVAL` phase gates block premature advancement until owner confirmation.
+- **ReviewEngine & Severity Hardening:** Integrated `ReviewEngine` + `VerificationAdapterRegistry` into `DesktopTaskService.runSupervisorReview()` with pre/post dirty-file SHA-256 hash comparison; rejected malformed/unknown review severities (`malformed_review_severity`).
+- **Recovery Safety:** `acknowledgeRecovery()` verifies owned PIDs are dead (`process_still_alive`) and only requeues the specific interrupted task for the resolved `recovery_id`.
+
+## Verification Results (Observed After Final Code Edits)
+- **Desktop Build:** `npm.cmd run desktop:build` — passed.
+- **Vitest Suite (`npm.cmd test`):** **17/17 test files passed, 84/84 tests passed** (including [phase9-1-integration-durability.test.js](file:///c:/Users/DELL/Desktop/Full%20Stack%20Projects/Autonomous%20Multi-Agent%20AI%20IDE/tests/unit/phase9-1-integration-durability.test.js)).
+- **Desktop Electron E2E Regression:**
+  - `desktop-phase3.mjs` → `PHASE3_E2E_OK`
+  - `desktop-phase4.mjs` → `PHASE4_E2E_OK`
+  - `desktop-phase5.mjs` → `PHASE5_LIVE_E2E_OK`
+  - `desktop-phase6.mjs` → `PHASE6_1_LIVE_E2E_OK`
+  - `desktop-phase7.mjs` → `PHASE7_E2E_OK`
+  - `desktop-phase8.mjs` → `PHASE8_LIVE_E2E_OK`
+  - `desktop-phase9.mjs` → `PHASE9_E2E_OK`
+  - `desktop-phase7-9.mjs` → `PHASE7_9_LIVE_E2E_OK` (Live ChatGPT `gpt-6.3-astra` + Live Antigravity `agy.exe` `1.6.4`, real `calc.js` + `calc.test.js` created, `PASS` verdict, SQLite persisted across relaunch).
