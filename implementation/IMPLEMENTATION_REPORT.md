@@ -92,3 +92,16 @@
   - `desktop-phase8.mjs` → `PHASE8_LIVE_E2E_OK`
   - `desktop-phase9.mjs` → `PHASE9_E2E_OK`
   - `desktop-phase7-9.mjs` → `PHASE7_9_LIVE_E2E_OK` (Live ChatGPT `gpt-6.3-astra` + Live Antigravity `agy.exe` `1.6.4`, real `calc.js` + `calc.test.js` created, `PASS` verdict, SQLite persisted across relaunch).
+
+## Remaining Phase 9.1 Acceptance Update (2026-12-27)
+- **Executable Task State in SQLite:** Added Migration v2 (`desktop_tasks` table) in `packages/core/persistence/migrations.js` and updated `DesktopTaskService` to persist and restore `this.tasks` (including `attempts`, `lastCorrection`, `dispatchApprovalId`, `latestRunId`, and `status`) across restarts.
+- **Project-Scoped Unique Task Identities:** Scoped task IDs as `${projectId}__${rawTaskId}` in `PlanService.approvePlanRevision()`, guaranteeing zero collisions across unrelated projects (`tests/unit/phase9-1-integration-durability.test.js` test 5).
+- **Strict Phase Ordering Without Cross-Phase Dependencies:** Updated `TaskQueue.enqueueEligibleTasks()` and `AutonomousWorkflowEngine.executeApprovedTaskDispatch()` to block Phase 2 tasks until Phase 1 is verified and owner-approved (`phase_gate_approval_required`), even when cross-phase `dependencies` are omitted.
+- **Full 3-Task, 2-Phase Live Acceptance (`tests/e2e/desktop-phase7-9.mjs`):**
+  - `status`: `PHASE7_9_LIVE_E2E_OK` (Genuine ChatGPT `gpt-6.3-astra` + Genuine Antigravity `agy.exe` `1.6.4`)
+  - `completedTaskCount`: `3` (Task A, Task B, Task C all `TASK_VERIFIED`, `queue.counts.completed === 3`)
+  - `runIds`: `["run-ac9cdba6", "run-82289432", "run-bc419fd3", "run-39b3bc64"]`
+  - `correctionCount`: `1` (`run-39b3bc64` failed `exitCode: 1`, `CHANGES_REQUIRED` -> `run-bc419fd3` passed `exitCode: 0`, `PASS`, `TASK_VERIFIED`)
+  - `phaseApprovals`: `["plan-7918f21f:r1:phase-1"]` (premature Task C dispatch & premature `workflowStart` rejected with `phase_gate_approval_required` before approval)
+  - Restart durability during approved pending Task A and final post-completion restart persistence both verified.
+- **Regression Suite:** `npm.cmd test` → **17/17 files, 85/85 tests passed**; `desktop-phase3..9.mjs` + `desktop-phase7-9.mjs` all passed (exit 0); `npm.cmd run desktop:build` passed (`31.05s`).
