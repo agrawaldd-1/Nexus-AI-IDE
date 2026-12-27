@@ -56,6 +56,8 @@ export function App() {
         return <AgentControlPage />;
       case 'project-plan':
         return <ProjectPlanPage />;
+      case 'preview':
+        return <PreviewPage />;
       case 'settings':
         return <SettingsPage />;
       case 'approvals':

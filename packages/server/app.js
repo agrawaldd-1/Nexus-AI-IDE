@@ -539,6 +539,15 @@ export function createApp(opts) {
     res.json(getSecurityAuditStatus());
   });
 
+  // Phase 13: Asset Studio read routes
+  app.get('/api/assets', (_req, res) => {
+    const active = services.desktopTaskService.workspaceService?.activeWorkspace;
+    res.json({
+      generation: services.assetStudioService.getGenerationStatus(),
+      assets: active ? services.assetStudioService.listAssets(active.path) : [],
+    });
+  });
+
   app.get('/api/providers/gemini/status', async (_req, res, next) => {
     try {
       const gemini = services.providerManager.getAdapter('gemini');

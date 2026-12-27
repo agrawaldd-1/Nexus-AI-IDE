@@ -1,6 +1,7 @@
 import { ChatGPTAdapter } from './chatgpt/index.js';
 import { AntigravityAdapter } from './antigravity/index.js';
 import { GeminiSupervisorAdapter } from './gemini/index.js';
+import { ClaudeSupervisorAdapter } from './claude/index.js';
 import { ProviderError, UnsupportedCapabilityError } from '../shared/errors.js';
 
 /**
@@ -18,6 +19,7 @@ export class ProviderManager {
       chatgpt: opts.chatgpt ?? new ChatGPTAdapter(),
       antigravity: opts.antigravity ?? new AntigravityAdapter(),
       gemini: opts.gemini ?? new GeminiSupervisorAdapter(),
+      claude: opts.claude ?? new ClaudeSupervisorAdapter(),
     };
     this.cachedModels = new Map();
   }
@@ -30,11 +32,14 @@ export class ProviderManager {
     const chatgpt = this.adapters.chatgpt;
     const agy = this.adapters.antigravity;
     const gemini = this.adapters.gemini;
+    const claude = this.adapters.claude;
 
     const chatgptStatus = await chatgpt.getConnectionStatus().catch(() => 'error');
     const agyStatus = await agy.getConnectionStatus().catch(() => 'unavailable');
     const geminiStatus = await gemini.getConnectionStatus().catch(() => 'unavailable');
     const geminiCli = await gemini.detectCli?.().catch(() => ({ installed: false, reason: 'Discovery failed.' }));
+    const claudeStatus = await claude.getConnectionStatus().catch(() => 'unavailable');
+    const claudeCli = await claude.detectCli?.().catch(() => ({ installed: false, reason: 'Discovery failed.' }));
 
     let agyUsage = { status: 'unknown', source: 'agy_usage_json' };
     if (includeAgyUsage && agyStatus === 'connected') {
@@ -79,21 +84,14 @@ export class ProviderManager {
         id: 'claude',
         name: 'Claude',
         role: 'selectable_supervisor',
-        connectionStatus: 'unavailable',
-        available: false,
-        reason: 'Deferred to Phase 13; requires official Anthropic API or permitted Claude Code.',
-        capabilities: {
-          provider: 'claude',
-          roles: ['supervisor', 'reviewer'],
-          streaming: false,
-          modelDiscovery: false,
-          imageInput: false,
-          fileInput: false,
-          imageGeneration: false,
-          readOnlyMode: true,
-          codeImplementation: false,
-        },
-        usage: { status: 'unavailable' },
+        connectionStatus: claudeStatus,
+        available: claudeStatus === 'connected',
+        reason:
+          claudeStatus === 'connected'
+            ? null
+            : claudeCli?.reason || 'Requires official Anthropic API or permitted Claude Code CLI.',
+        capabilities: claude.capabilities(),
+        usage: { status: claudeStatus === 'connected' ? 'unknown' : 'unavailable' },
       },
       {
         id: 'antigravity',

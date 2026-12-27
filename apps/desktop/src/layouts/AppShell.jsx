@@ -6,6 +6,7 @@ import {
   Code2,
   Folder,
   GitBranch,
+  Globe,
   Home,
   LayoutList,
   MessageSquare,
@@ -27,6 +28,7 @@ const TOP_TABS = [
   { id: 'discussion', label: 'Discussion', icon: MessageSquare },
   { id: 'agent-control', label: 'Agent Control', icon: Workflow },
   { id: 'project-plan', label: 'Project Plan', icon: LayoutList },
+  { id: 'preview', label: 'Preview', icon: Globe },
   { id: 'approvals', label: 'Approvals', icon: ClipboardCheck },
   { id: 'settings', label: 'Settings', icon: Settings },
 ];

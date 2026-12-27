@@ -14,6 +14,7 @@ import { TerminalService } from '../../core/terminal/terminal-service.js';
 import { GitControlService } from '../../core/workspace/git-control-service.js';
 import { CheckpointService } from '../../core/checkpoints/checkpoint-service.js';
 import { ExecutionPolicyService } from '../../core/permissions/execution-policy-service.js';
+import { AssetStudioService } from '../../core/assets/asset-studio-service.js';
 import { NexusDatabase } from '../../core/persistence/database.js';
 import { runMigrations } from '../../core/persistence/migrations.js';
 import { migrateLegacyJsonToSqlite } from '../../core/persistence/legacy-migrator.js';
@@ -80,6 +81,7 @@ export function createBackendServices(opts) {
   const gitControlService = new GitControlService();
   const checkpointService = new CheckpointService({ db, snapshotRoot: opts.checkpointsDir });
   const policyService = new ExecutionPolicyService(db);
+  const assetStudioService = new AssetStudioService();
   const workflowEngine = new AutonomousWorkflowEngine({
     db,
     planService,
@@ -215,6 +217,7 @@ export function createBackendServices(opts) {
     gitControlService,
     checkpointService,
     policyService,
+    assetStudioService,
     workflowEngine,
     planService,
     memoryService,
