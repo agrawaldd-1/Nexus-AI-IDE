@@ -48,6 +48,10 @@ app.process()?.on('exit', (code, sig) => console.error('ELECTRON_EXIT:', code, s
 
 try {
   const page = await app.firstWindow();
+  // Wire trusted main-process owner confirmation dialog for automated E2E testing
+  await app.evaluate(({ dialog }) => {
+    dialog.showMessageBox = async () => ({ response: 1, checkboxChecked: false });
+  });
   page.on('pageerror', (err) => console.error('PAGEERROR:', err));
   page.on('console', (msg) => {
     if (msg.type() === 'error') console.error('CONSOLE_ERROR:', msg.text());
@@ -105,6 +109,8 @@ try {
 
   await page.locator('[data-testid="approve-verify-run-btn"]').click();
   await page.waitForSelector('[data-testid="run-supervisor-review-btn"]', { timeout: 30_000 });
+  const failBody = await page.locator('body').innerText();
+  assert.ok(failBody.includes('exit 1 (FAILED)'), 'Must observe real exit 1 failure in UI');
   await page.screenshot({ path: path.join(SCREENSHOT_DIR, '05-verification-results.png') });
 
   // 7. Run ChatGPT Supervisor review on failed verification -> CHANGES_REQUIRED
@@ -126,6 +132,10 @@ try {
   await page.waitForSelector('[data-testid="active-run-status"]:has-text("TASK_VERIFIED")', {
     timeout: 45_000,
   });
+  const passBody = await page.locator('body').innerText();
+  assert.ok(passBody.includes('exit 0 (PASSED)'), 'Must observe real exit 0 verification in UI');
+  const mathSrc = fs.readFileSync(path.join(demoWs, 'src', 'math.js'), 'utf8');
+  assert.ok(mathSrc.includes('subtract'), 'src/math.js must genuinely contain subtract');
   await page.screenshot({ path: path.join(SCREENSHOT_DIR, '08-completed-run.png') });
 
   // 9. Separate safe cancellation test
@@ -146,11 +156,14 @@ try {
   });
   await page.screenshot({ path: path.join(SCREENSHOT_DIR, '09-cancellation-state.png') });
 
+  const actualElectronVersion = await app.evaluate(() => process.versions.electron);
   console.log(
     JSON.stringify({
-      status: 'PHASE6_LIVE_E2E_OK',
-      electronVersion: process.versions.electron ?? 'upgraded-45.8.2',
+      status: 'PHASE6_1_LIVE_E2E_OK',
+      electronVersion: actualElectronVersion,
       workspaceOutsideTemp: !demoWs.toLowerCase().includes('\\temp\\'),
+      ownerDialogHooked: true,
+      realFileVerified: mathSrc.includes('subtract'),
       correctionLoopVerified: true,
       taskVerified: true,
       cancellationVerified: true,
