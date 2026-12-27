@@ -61,12 +61,20 @@ export function AgentControlPage() {
   const [workflowState, setWorkflowState] = useState(null);
   const [workflowBusy, setWorkflowBusy] = useState(false);
   const [workflowError, setWorkflowError] = useState('');
+  const [adapters, setAdapters] = useState([]);
+  const [geminiStatus, setGeminiStatus] = useState(null);
 
   const loadWorkflowState = async () => {
     if (!activeWorkspace?.id) return;
     try {
-      const wf = await desktopApi.getWorkflowState(activeWorkspace.id);
+      const [wf, adp, gem] = await Promise.all([
+        desktopApi.getWorkflowState(activeWorkspace.id),
+        desktopApi.getVerificationAdapters(),
+        desktopApi.getGeminiStatus(),
+      ]);
       setWorkflowState(wf);
+      setAdapters(adp?.adapters ?? []);
+      setGeminiStatus(gem ?? null);
     } catch {
       // Ignore when no plan exists yet.
     }
@@ -288,6 +296,43 @@ export function AgentControlPage() {
               Stop Safe Boundary
             </button>
           </div>
+          {(adapters.length > 0 || geminiStatus) && (
+            <div
+              data-testid="phase9-review-adapters-bar"
+              className="flex w-full flex-wrap items-center justify-between gap-2 border-t border-[var(--nexus-border)] pt-2 text-[11px] text-[var(--nexus-muted)]"
+            >
+              <div className="flex flex-wrap items-center gap-2">
+                <span>Verification Adapters:</span>
+                {adapters.map((a) => (
+                  <span
+                    key={a.id}
+                    className={`rounded px-1.5 py-0.5 font-mono text-[10px] ${
+                      a.available
+                        ? 'bg-emerald-500/15 text-emerald-300'
+                        : 'bg-slate-700/40 text-slate-400'
+                    }`}
+                  >
+                    {a.id}: {a.available ? `ready (${a.version})` : 'unavailable'}
+                  </span>
+                ))}
+              </div>
+              {geminiStatus && (
+                <div className="flex items-center gap-1.5">
+                  <span>Gemini Supervisor:</span>
+                  <span
+                    data-testid="gemini-status-badge"
+                    className={`rounded px-1.5 py-0.5 font-mono text-[10px] ${
+                      geminiStatus.available
+                        ? 'bg-emerald-500/15 text-emerald-300'
+                        : 'bg-amber-500/15 text-amber-300'
+                    }`}
+                  >
+                    {geminiStatus.connectionStatus}
+                  </span>
+                </div>
+              )}
+            </div>
+          )}
         </div>
       )}
 

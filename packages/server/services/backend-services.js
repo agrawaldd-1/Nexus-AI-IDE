@@ -6,6 +6,9 @@ import { DesktopTaskService } from '../../core/orchestrator/desktop-task-service
 import { TaskQueue } from '../../core/orchestrator/task-queue.js';
 import { AgentProtocolBus } from '../../core/orchestrator/agent-protocol.js';
 import { AutonomousWorkflowEngine } from '../../core/orchestrator/autonomous-workflow-engine.js';
+import { VerificationAdapterRegistry } from '../../core/verification/adapter-registry.js';
+import { ReviewEngine } from '../../core/orchestrator/review-engine.js';
+import { SupervisorSwitchService } from '../../core/orchestrator/supervisor-switch-service.js';
 import { NexusDatabase } from '../../core/persistence/database.js';
 import { runMigrations } from '../../core/persistence/migrations.js';
 import { migrateLegacyJsonToSqlite } from '../../core/persistence/legacy-migrator.js';
@@ -55,6 +58,15 @@ export function createBackendServices(opts) {
     });
   const taskQueue = new TaskQueue({ db, planService });
   const protocolBus = new AgentProtocolBus({ db, eventHub });
+  const verificationAdapterRegistry = new VerificationAdapterRegistry();
+  const reviewEngine = new ReviewEngine({ db, adapterRegistry: verificationAdapterRegistry });
+  const supervisorSwitchService = new SupervisorSwitchService({
+    db,
+    providerManager,
+    taskQueue,
+    desktopTaskService,
+    memoryService,
+  });
   const workflowEngine = new AutonomousWorkflowEngine({
     db,
     planService,
@@ -180,6 +192,9 @@ export function createBackendServices(opts) {
     desktopTaskService,
     taskQueue,
     protocolBus,
+    verificationAdapterRegistry,
+    reviewEngine,
+    supervisorSwitchService,
     workflowEngine,
     planService,
     memoryService,

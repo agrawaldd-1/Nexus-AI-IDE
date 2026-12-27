@@ -520,6 +520,45 @@ export function createApp(opts) {
     res.json({ events: services.protocolBus.listAfterSeq(afterSeq, { projectId, limit }) });
   });
 
+  // Phase 9: Verification adapters, Gemini runtime discovery, and safe-boundary Supervisor switch
+  app.get('/api/verification/adapters', (_req, res) => {
+    res.json({ adapters: services.verificationAdapterRegistry.listAdapters() });
+  });
+
+  app.get('/api/providers/gemini/status', async (_req, res, next) => {
+    try {
+      const gemini = services.providerManager.getAdapter('gemini');
+      const connectionStatus = await gemini.getConnectionStatus();
+      const cli = await gemini.detectCli();
+      res.json({
+        provider: 'gemini',
+        connectionStatus,
+        available: connectionStatus === 'connected',
+        cli,
+        capabilities: gemini.capabilities(),
+      });
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  app.post('/api/projects/:projectId/supervisor/switch', async (req, res, next) => {
+    try {
+      const targetSupervisor = String(req.body?.supervisorId || '');
+      const secondaryReviewer = req.body?.secondaryReviewer;
+      const out = await services.supervisorSwitchService.switchSupervisor(
+        req.params.projectId,
+        targetSupervisor,
+        { secondaryReviewer },
+      );
+      res.json(out);
+    } catch (err) {
+      if (err?.name === 'PermissionDeniedError') err.status = 409;
+      if (err?.name === 'UnsupportedCapabilityError') err.status = 400;
+      next(err);
+    }
+  });
+
   app.get('/api/settings', (_req, res) => {
     res.json({ settings: services.getSettings() });
   });
