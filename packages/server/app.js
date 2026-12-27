@@ -559,6 +559,84 @@ export function createApp(opts) {
     }
   });
 
+  // Phase 10: Read-only Terminal, Process, Git & Checkpoint inspection routes (mutations via privileged IPC)
+  app.get('/api/terminal/capabilities', (_req, res) => {
+    res.json(services.terminalService.getCapabilities());
+  });
+
+  app.get('/api/terminal/sessions', (req, res) => {
+    const projectId = typeof req.query?.projectId === 'string' ? req.query.projectId : null;
+    res.json({ sessions: services.terminalService.listSessions(projectId) });
+  });
+
+  app.get('/api/terminal/sessions/:termId/scrollback', (req, res) => {
+    const out = services.terminalService.getScrollback(req.params.termId);
+    if (!out) {
+      res.status(404).json({ error: { code: 'not_found', message: 'Terminal session not found.' } });
+      return;
+    }
+    res.json(out);
+  });
+
+  app.get('/api/processes', (req, res) => {
+    const projectId = typeof req.query?.projectId === 'string' ? req.query.projectId : null;
+    res.json({ processes: services.processManager.listProcesses(projectId) });
+  });
+
+  app.get('/api/processes/:processRecordId/output', (req, res) => {
+    const out = services.processManager.getOutput(req.params.processRecordId);
+    if (!out) {
+      res.status(404).json({ error: { code: 'not_found', message: 'Process not found.' } });
+      return;
+    }
+    res.json(out);
+  });
+
+  app.get('/api/git/detailed-status', (_req, res, next) => {
+    try {
+      const active = services.desktopTaskService.workspaceService?.activeWorkspace;
+      if (!active) {
+        res.json({ isGitRepo: false, branch: null, staged: [], unstaged: [], untracked: [] });
+        return;
+      }
+      res.json(services.gitControlService.getDetailedStatus(active.path));
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  app.get('/api/git/branches', (_req, res) => {
+    const active = services.desktopTaskService.workspaceService?.activeWorkspace;
+    res.json({ branches: active ? services.gitControlService.getBranches(active.path) : [] });
+  });
+
+  app.get('/api/git/history', (req, res) => {
+    const active = services.desktopTaskService.workspaceService?.activeWorkspace;
+    const limit = Number(req.query?.limit ?? 20) || 20;
+    res.json({ commits: active ? services.gitControlService.getCommitHistory(active.path, limit) : [] });
+  });
+
+  app.get('/api/checkpoints', (req, res) => {
+    const active = services.desktopTaskService.workspaceService?.activeWorkspace;
+    const projectId = typeof req.query?.projectId === 'string' ? req.query.projectId : active?.id;
+    res.json({ checkpoints: projectId ? services.checkpointService.listCheckpoints(projectId) : [] });
+  });
+
+  app.post('/api/checkpoints/:checkpointId/preview', (req, res, next) => {
+    try {
+      const active = services.desktopTaskService.workspaceService?.activeWorkspace;
+      const unsavedPaths = Array.isArray(req.body?.unsavedPaths) ? req.body.unsavedPaths : [];
+      res.json(
+        services.checkpointService.previewRestore(req.params.checkpointId, {
+          workspaceRoot: active?.path,
+          unsavedPaths,
+        }),
+      );
+    } catch (err) {
+      next(err);
+    }
+  });
+
   app.get('/api/settings', (_req, res) => {
     res.json({ settings: services.getSettings() });
   });

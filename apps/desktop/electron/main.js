@@ -28,6 +28,8 @@ async function shutdownGracefully() {
   shuttingDown = true;
   try {
     await backend?.services?.desktopTaskService?.cancelAll?.();
+    await backend?.services?.terminalService?.closeAll?.();
+    await backend?.services?.processManager?.stopAllForAppShutdown?.();
   } catch {
     // Ignore.
   }
