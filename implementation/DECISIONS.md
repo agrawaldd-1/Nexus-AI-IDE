@@ -140,3 +140,10 @@ All Phase 0 decisions recorded on **2026-12-26**.
 - **Consequences:** Clear security boundaries before mobile implementation begins.
 
 
+## ADR-019: Authoritative State Machine, Owner Dialog Confirmation & Disposable-Fixture Verification (Phase 6.1)
+- **Date:** 2026-12-27 | **Status:** Accepted
+- **Context:** Phase 6 security review identified gaps in state-transition enforcement, renderer-only IPC approvals, stale verification checks, cancellation lock races, and `node --permission` sufficiency for untrusted code.
+- **Decision:** Enforce `ALLOWED_RUN_TRANSITIONS`, `verifiedEvidenceDigest` freshness, `actionDigest` + native `dialog.showMessageBox` owner confirmation, per-`runId` process tracking with lock retention on unverified termination, and disposable-fixture-only verification until OS/container sandboxing is available.
+- **Consequences:** Fail-closed orchestration and honest isolation enforcement without weakening existing Phase 1–6 integrations.
+
+
