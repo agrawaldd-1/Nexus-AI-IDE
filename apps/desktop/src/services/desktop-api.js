@@ -146,4 +146,11 @@ export const desktopApi = {
   checkpointPreviewRestore: (checkpointId, unsavedPaths = []) =>
     getBridge().apiRequest('POST', `/api/checkpoints/${encodeURIComponent(checkpointId)}/preview`, { unsavedPaths }),
   checkpointRestore: (opts) => getBridge().checkpointRestore(opts),
+
+  // Phase 11: Execution Policy & Budgets
+  getExecutionPolicy: (projectId) =>
+    getBridge().apiRequest('GET', `/api/projects/${encodeURIComponent(projectId)}/policy`),
+  getExecutionBudget: (projectId) =>
+    getBridge().apiRequest('GET', `/api/projects/${encodeURIComponent(projectId)}/budgets`),
+  approveExecutionPolicy: (opts) => getBridge().approveExecutionPolicy(opts),
 };

@@ -427,6 +427,35 @@ export const MIGRATIONS = [
       `);
     },
   },
+  {
+    version: 3,
+    name: 'execution_policies_and_budgets_v3',
+    up(db) {
+      db.exec(`
+        CREATE TABLE IF NOT EXISTS execution_policies (
+          policy_id TEXT PRIMARY KEY,
+          project_id TEXT NOT NULL,
+          plan_revision INTEGER NOT NULL,
+          revision INTEGER NOT NULL DEFAULT 1,
+          owner_approved INTEGER NOT NULL DEFAULT 0,
+          payload_json TEXT NOT NULL,
+          created_at TEXT NOT NULL,
+          expires_at TEXT NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS idx_exec_policies_project ON execution_policies(project_id, revision DESC);
+
+        CREATE TABLE IF NOT EXISTS execution_budgets (
+          project_id TEXT PRIMARY KEY,
+          tasks_executed INTEGER NOT NULL DEFAULT 0,
+          corrections_used INTEGER NOT NULL DEFAULT 0,
+          retries_used INTEGER NOT NULL DEFAULT 0,
+          turns_used INTEGER NOT NULL DEFAULT 0,
+          elapsed_ms INTEGER NOT NULL DEFAULT 0,
+          updated_at TEXT NOT NULL
+        );
+      `);
+    },
+  },
 ];
 
 /**

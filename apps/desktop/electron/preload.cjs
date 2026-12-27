@@ -92,4 +92,7 @@ contextBridge.exposeInMainWorld('nexus', {
   gitCreateBranch: (branchName) => ipcRenderer.invoke('nexus:git-branch', { branchName }),
   checkpointCreate: (opts) => ipcRenderer.invoke('nexus:checkpoint-create', opts),
   checkpointRestore: (opts) => ipcRenderer.invoke('nexus:checkpoint-restore', opts),
+
+  // Phase 11: Execution Policy Approval
+  approveExecutionPolicy: (opts) => ipcRenderer.invoke('nexus:policy-approve', opts),
 });

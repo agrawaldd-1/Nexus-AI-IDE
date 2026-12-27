@@ -5,8 +5,10 @@ export const WORKFLOW_MODES = Object.freeze([
   'DISCUSSION',
   'MANUAL',
   'SEMI_AUTONOMOUS',
+  'AUTONOMOUS',
   'PAUSED',
   'STOPPED',
+  'RECOVERY_REQUIRED',
 ]);
 
 /**
@@ -35,6 +37,8 @@ export class AutonomousWorkflowEngine {
     desktopTaskService,
     approvalService,
     eventHub = null,
+    policyService = null,
+    checkpointService = null,
   }) {
     this.db = db;
     this.planService = planService;
@@ -44,6 +48,8 @@ export class AutonomousWorkflowEngine {
     this.desktopTaskService = desktopTaskService;
     this.approvalService = approvalService;
     this.eventHub = eventHub;
+    this.policyService = policyService;
+    this.checkpointService = checkpointService;
     /** @type {Set<string>} */
     this.stopRequestedProjects = new Set();
 
@@ -97,6 +103,13 @@ export class AutonomousWorkflowEngine {
       err.status = 400;
       err.code = 'invalid_workflow_mode';
       throw err;
+    }
+    if (mode === 'AUTONOMOUS' && this.policyService) {
+      const activePlan = this.planService.getActivePlanForProject(projectId);
+      this.policyService.assertValidAutonomousPolicy(
+        projectId,
+        activePlan?.plan?.current_revision ?? 1,
+      );
     }
     const now = new Date().toISOString();
     this.db
@@ -233,6 +246,8 @@ export class AutonomousWorkflowEngine {
       verifiedCount,
       totalTasks: tasks.length,
       allTasksVerified,
+      policy: this.policyService?.getActivePolicy(projectId) ?? null,
+      budget: this.policyService?.getBudget(projectId) ?? null,
     };
   }
 
@@ -387,11 +402,18 @@ export class AutonomousWorkflowEngine {
         code: 'discussion_mode_read_only',
       });
     }
-    if (mode === 'PAUSED' || mode === 'STOPPED') {
+    if (mode === 'PAUSED' || mode === 'STOPPED' || mode === 'RECOVERY_REQUIRED') {
       throw new PermissionDeniedError(`Workflow is currently ${mode}. Resume or set mode to SEMI_AUTONOMOUS first.`, {
         provider: 'orchestrator',
         code: 'workflow_paused',
       });
+    }
+    if (this.policyService) {
+      this.policyService.assertWithinBudget(projectId);
+      if (mode === 'AUTONOMOUS') {
+        const activeP = this.planService.getActivePlanForProject(projectId);
+        this.policyService.assertValidAutonomousPolicy(projectId, activeP?.plan?.current_revision ?? 1);
+      }
     }
 
     const pendingRecovery = this.getPendingRecovery(projectId);
@@ -557,6 +579,7 @@ export class AutonomousWorkflowEngine {
       run = await this.desktopTaskService.waitForRunIdle(run.runId);
 
       this._syncRunToSqlite(projectId, planTask, run);
+      this.policyService?.recordUsage(projectId, { turnsDelta: 1 });
       if (run.status === 'FAILED' || run.status === 'BLOCKED' || run.status === 'CANCELED') {
         this._completeIntent(intentId, 'FAILED');
         if (claimed) {
@@ -716,12 +739,30 @@ export class AutonomousWorkflowEngine {
         projectId,
         category: 'decision',
         title: `Verified task: ${planTask?.title ?? run.taskId}`,
-        content: reviewed.review?.summary ?? 'Task passed independent verification and Supervisor review.',
+        content: reviewed.run?.reviewResult?.summary ?? 'Task passed independent verification and Supervisor review.',
         provenance: 'supervisor_review',
         planRevision: run.planRevision ?? 1,
         sourceRunId: run.runId,
         approvedFact: true,
       });
+
+      this.policyService?.recordUsage(projectId, { tasksDelta: 1 });
+      const activePol = this.policyService?.getActivePolicy(projectId);
+      if (this.checkpointService && (!activePol || activePol.checkpointOnVerify)) {
+        try {
+          this.checkpointService.createCheckpoint({
+            projectId,
+            workspaceRoot: workspacePath ?? run.workspacePath,
+            type: 'task_verified',
+            label: `Verified: ${planTask?.title ?? run.taskId}`,
+            planRevision: run.planRevision ?? 1,
+            taskId: run.taskId,
+            runId: run.runId,
+          });
+        } catch {
+          // Non-fatal if workspace snapshot skipped
+        }
+      }
 
       this.protocolBus.emit(
         {
@@ -754,10 +795,33 @@ export class AutonomousWorkflowEngine {
         const hasLaterPhase = (refreshedPlan?.phases ?? []).some(
           (ph) => scopedPhase && ph.ordinal > scopedPhase.ordinal,
         );
+        const modeNow = this.getMode(projectId);
+        const canAutoAdvancePhase =
+          hasLaterPhase &&
+          modeNow === 'AUTONOMOUS' &&
+          activePol?.phaseTransitionPolicy === 'auto_low_risk' &&
+          currentPhaseTasks.every((t) => (t.risk || 'low') === 'low');
+
         if (scopedPhase) {
           this.db
             .prepare('UPDATE phases SET status = ? WHERE phase_id = ?')
-            .run(hasLaterPhase ? 'AWAITING_PHASE_APPROVAL' : 'COMPLETED', scopedPhase.phase_id);
+            .run(
+              !hasLaterPhase ? 'COMPLETED' : canAutoAdvancePhase ? 'APPROVED' : 'AWAITING_PHASE_APPROVAL',
+              scopedPhase.phase_id,
+            );
+        }
+        if (canAutoAdvancePhase && !this.stopRequestedProjects.has(projectId)) {
+          const nextResult = this.startEligibleWorkflow(projectId, {
+            supervisorProvider: run.supervisorProvider,
+            workspacePath: workspacePath ?? run.workspacePath,
+          });
+          if (nextResult?.started) {
+            nextTaskProposal = {
+              taskId: nextResult.task.taskId,
+              title: nextResult.task.title,
+              approvalId: nextResult.approval?.approvalId ?? null,
+            };
+          }
         }
         this.protocolBus.emit(
           {
@@ -771,13 +835,14 @@ export class AutonomousWorkflowEngine {
             payload: {
               phaseId: planTask?.phase_id,
               scopedPhaseId: scopedPhase?.phase_id ?? null,
-              requiresPhaseApproval: hasLaterPhase,
+              requiresPhaseApproval: hasLaterPhase && !canAutoAdvancePhase,
+              autoAdvanced: canAutoAdvancePhase,
               reason: 'All tasks in phase verified.',
             },
           },
           { expectedProjectId: projectId },
         );
-      } else if (this.getMode(projectId) === 'SEMI_AUTONOMOUS' && !this.stopRequestedProjects.has(projectId)) {
+      } else if ((this.getMode(projectId) === 'SEMI_AUTONOMOUS' || this.getMode(projectId) === 'AUTONOMOUS') && !this.stopRequestedProjects.has(projectId)) {
         const nextResult = this.startEligibleWorkflow(projectId, {
           supervisorProvider: run.supervisorProvider,
           workspacePath: workspacePath ?? run.workspacePath,
@@ -803,6 +868,7 @@ export class AutonomousWorkflowEngine {
         }
       }
     } else if (run.status === 'CORRECTION_REQUIRED') {
+      this.policyService?.recordUsage(projectId, { correctionsDelta: 1 });
       this.protocolBus.emit(
         {
           type: 'CORRECTION_REQUEST',

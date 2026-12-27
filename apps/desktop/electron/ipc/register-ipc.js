@@ -877,4 +877,37 @@ export function registerIpcHandlers({
       ownerConfirmed: true,
     });
   });
+
+  // Phase 11: Immutable Execution Policy Approval (required for opt-in AUTONOMOUS mode)
+  const PolicyApproveSchema = z.object({
+    projectId: z.string().min(1),
+    planRevision: z.number().int().min(1).default(1),
+    maxTotalTasks: z.number().int().min(1).max(100).default(20),
+    maxCorrections: z.number().int().min(1).max(3).default(3),
+    phaseTransitionPolicy: z.enum(['require_owner_approval', 'auto_low_risk']).default('require_owner_approval'),
+  });
+
+  ipcMain.handle('nexus:policy-approve', async (event, rawInput) => {
+    verify(event);
+    const input = PolicyApproveSchema.parse(rawInput);
+    const win = getWindow?.();
+    const res = await dialog.showMessageBox(win ?? undefined, {
+      type: 'question',
+      buttons: ['Cancel', 'Approve Execution Policy'],
+      defaultId: 0,
+      cancelId: 0,
+      noLink: true,
+      title: 'Nexus AI IDE — Approve Autonomous Execution Policy',
+      message: `Approve bounded Execution Policy for ${input.projectId} (Plan rev ${input.planRevision})?`,
+      detail: `Max tasks: ${input.maxTotalTasks}, Max corrections/task: ${input.maxCorrections}, Phase policy: ${input.phaseTransitionPolicy}. Sensitive actions still require approval.`,
+    });
+    if (res.response !== 1) {
+      throw new Error('Execution policy approval canceled by owner.');
+    }
+    return backend.services.policyService.approvePolicy({
+      ...input,
+      privilegedCaller: true,
+      ownerConfirmed: true,
+    });
+  });
 }

@@ -13,6 +13,7 @@ import { ProcessManager } from '../../core/processes/process-manager.js';
 import { TerminalService } from '../../core/terminal/terminal-service.js';
 import { GitControlService } from '../../core/workspace/git-control-service.js';
 import { CheckpointService } from '../../core/checkpoints/checkpoint-service.js';
+import { ExecutionPolicyService } from '../../core/permissions/execution-policy-service.js';
 import { NexusDatabase } from '../../core/persistence/database.js';
 import { runMigrations } from '../../core/persistence/migrations.js';
 import { migrateLegacyJsonToSqlite } from '../../core/persistence/legacy-migrator.js';
@@ -78,6 +79,7 @@ export function createBackendServices(opts) {
   const terminalService = new TerminalService({ processManager, eventHub });
   const gitControlService = new GitControlService();
   const checkpointService = new CheckpointService({ db, snapshotRoot: opts.checkpointsDir });
+  const policyService = new ExecutionPolicyService(db);
   const workflowEngine = new AutonomousWorkflowEngine({
     db,
     planService,
@@ -87,6 +89,8 @@ export function createBackendServices(opts) {
     desktopTaskService,
     approvalService,
     eventHub,
+    policyService,
+    checkpointService,
   });
 
   let settings = {
@@ -210,6 +214,7 @@ export function createBackendServices(opts) {
     terminalService,
     gitControlService,
     checkpointService,
+    policyService,
     workflowEngine,
     planService,
     memoryService,

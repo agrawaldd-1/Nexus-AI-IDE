@@ -513,6 +513,15 @@ export function createApp(opts) {
     res.json(services.taskQueue.getQueueStatus(req.params.projectId));
   });
 
+  // Phase 11: Read-only Execution Policy & Durable Budget inspection
+  app.get('/api/projects/:projectId/policy', (req, res) => {
+    res.json({ policy: services.policyService.getActivePolicy(req.params.projectId) });
+  });
+
+  app.get('/api/projects/:projectId/budgets', (req, res) => {
+    res.json({ budget: services.policyService.getBudget(req.params.projectId) });
+  });
+
   app.get('/api/events/replay', (req, res) => {
     const afterSeq = Number(req.query?.afterSeq ?? 0) || 0;
     const projectId = typeof req.query?.projectId === 'string' ? req.query.projectId : null;
