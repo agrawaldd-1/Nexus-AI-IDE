@@ -40,3 +40,30 @@
 - **Updated Test Results:**
   - **Vitest (`npm.cmd test`):** **13 test files passed (13), 70 tests passed (70), 0 failed, 0 skipped.**
   - **Desktop E2E (`Electron 45.8.2`):** `PHASE3_E2E_OK`, `PHASE4_E2E_OK`, `PHASE5_LIVE_E2E_OK`, and `PHASE6_1_LIVE_E2E_OK` (all exit `0`).
+
+---
+
+# Phase 7–9 Implementation Report (2026-12-27)
+
+## Summary
+- **Branch:** `feature/phase-6-1-security-hardening`
+- **Preflight Hardening:** `e7eac51` — Privileged `FixtureRegistry`, `DurableLockManager`, full-hash `snapshotDigest` + `specDigest` freshness checks.
+- **Phase 7:** `5dc50ac`, `72990be` — `node:sqlite` persistence (`NexusDatabase`), idempotent legacy JSON migration, `PlanService` DAG engine, `ProjectMemoryService`, atomic `.nexus/` `MemoryExportService`, and `ProjectPlanPage.jsx`.
+- **Phase 8:** `a6e9f7f`, `4909004` — `TaskQueue`, `AgentProtocolBus`, `AutonomousWorkflowEngine`, workflow/queue REST + IPC APIs, and `AgentControlPage.jsx` workflow bar.
+- **Phase 9:** `e399627`, `472d37e` — `VerificationAdapterRegistry`, `ReviewEngine`, `GeminiSupervisorAdapter` (honestly `unavailable`: official `gemini` CLI not installed on host), `SupervisorSwitchService`, and `AgentControlPage.jsx` adapters/Gemini status bar.
+
+## Verification Results (Observed After Final Edit)
+- **Desktop Build:** `npm.cmd run desktop:build` — passed (`✓ built in 37.27s`).
+- **Vitest Suite:** `npm.cmd test` — **16/16 test files passed, 80/80 tests passed** (with `vitest.config.js`: `testTimeout: 15000, fileParallelism: false`).
+- **Desktop Electron E2E Regression:**
+  - `node tests/e2e/desktop-phase3.mjs` → `PHASE3_E2E_OK` (exit 0)
+  - `node tests/e2e/desktop-phase4.mjs` → `PHASE4_E2E_OK` (exit 0)
+  - `node tests/e2e/desktop-phase5.mjs` → `PHASE5_LIVE_E2E_OK` (ChatGPT live `gpt-6.3-astra` + Antigravity `agy.exe` `1.6.4`, exit 0)
+  - `node tests/e2e/desktop-phase6.mjs` → `PHASE6_1_LIVE_E2E_OK` (Electron `45.8.2`, live file creation + correction loop + cancellation verified, exit 0)
+  - `node tests/e2e/desktop-phase7.mjs` → `PHASE7_E2E_OK` (`nexusExported: true, restoredAfterRelaunch: true`, exit 0)
+  - `node tests/e2e/desktop-phase8.mjs` → `PHASE8_LIVE_E2E_OK` (`recoveryPendingAfterRestart: true`, exit 0)
+  - `node tests/e2e/desktop-phase9.mjs` → `PHASE9_E2E_OK` (`geminiStatus: "unavailable", switchToUnavailableGeminiRejected: true`, exit 0)
+
+## Residual Limitations
+- **OS/Container Verification Isolation:** Docker Desktop is stopped (`DOCKER_UNAVAILABLE`), so container-based isolation is unavailable on this host. Verification remains strictly restricted to privileged registered disposable fixtures (`FixtureRegistry`) + `node --permission`.
+- **Gemini & Claude Supervisors:** Both remain `unavailable` on this host (`where.exe gemini` not found; Claude adapter scheduled for a later phase). No cookies, Antigravity tokens, or paid API fallbacks are used.

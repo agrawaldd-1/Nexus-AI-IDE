@@ -147,3 +147,18 @@ All Phase 0 decisions recorded on **2026-12-26**.
 - **Consequences:** Fail-closed orchestration and honest isolation enforcement without weakening existing Phase 1–6 integrations.
 
 
+
+---
+
+## ADR-011: Built-in `node:sqlite` (`DatabaseSync`) for Authoritative Local Persistence (Phase 7)
+- **Context:** Electron 45.8.2 embeds Node `v24.24.0` and the host runs Node `v26.15.1`. Both ship `node:sqlite` (`DatabaseSync`) natively.
+- **Decision:** Use `node:sqlite` with WAL mode (`journal_mode = WAL`), `foreign_keys = ON`, explicit `transaction()` helpers, and versioned migrations in `packages/core/persistence/migrations.js`. Keep all OAuth/refresh tokens in Windows DPAPI (`safeStorage` / `dpapi-store.js`), never in SQLite.
+- **Trade-offs:** Eliminates native C++ compilation (`better-sqlite3` / `node-gyp`) and Electron ABI mismatch risks across Windows upgrades while maintaining synchronous transactional guarantees.
+
+## ADR-012: SQLite-Backed `TaskQueue` & `AutonomousWorkflowEngine` (Phase 8)
+- **Context:** Multi-task autonomous execution requires durable queueing, idempotency, single-writer concurrency, and restart recovery without silent re-execution.
+- **Decision:** Persist `task_queue`, `operation_intents`, `recovery_records`, and `run_events` (with monotonic `seq`) in SQLite; enforce `concurrency = 1` per project, `max_corrections = 3`, `PHASE_GATE` stops, and `BLOCKED` recovery reconciliation on startup.
+
+## ADR-013: `VerificationAdapterRegistry`, `ReviewEngine` & Honest `GeminiSupervisorAdapter` (Phase 9)
+- **Context:** Supervisors must not override failed tests, stale evidence, or acceptance-test weakening, and Gemini must only be enabled via an official authorized runtime.
+- **Decision:** Enforce deterministic completion gates in `ReviewEngine`, detect `.skip` / deleted assertions in `VerificationAdapterRegistry`, and implement `GeminiSupervisorAdapter` using `where.exe gemini` discovery — reporting `unavailable` when no official CLI/runtime is installed on the host.

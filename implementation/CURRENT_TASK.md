@@ -1,24 +1,17 @@
-# Current Task — Phase 6 Completed; Proposed Phase 7
+# Current Task
 
-**Phase 6 Status:** `COMPLETED & LIVE-VERIFIED` (2026-12-26) on branch `feature/phase-6-live-desktop-agent-execution`  
-**Phase 7 Status:** `AWAITING_OWNER_APPROVAL`  
-**Remote Status:** Local commits only — no merge to `main`, no `git push`.
+**Active Branch:** `feature/phase-6-1-security-hardening`
+**Current Status:** Phases 7, 8, and 9 are **COMPLETED** and verified locally.
+**Next Proposed Phase:** **Phase 10 — Interactive Terminal (PTY), Advanced Workspace Tooling & Pre-Phase-10 Hardening** (Awaiting Owner Approval).
 
----
+## Completed in Preflight + Phases 7–9
+- **Preflight Security Hardening:** Privileged `FixtureRegistry`, full SHA-256 `snapshotDigest` + `verificationSpecId` + `specDigest` freshness rechecks, and `DurableLockManager` (`BLOCKED_UNVERIFIED` recovery).
+- **Phase 7:** `node:sqlite` (`NexusDatabase`) schema v1, idempotent legacy JSON migrator, `PlanService` DAG validation & immutable revisions, `ProjectMemoryService` + atomic `.nexus/` `MemoryExportService`, and upgraded `ProjectPlanPage.jsx`.
+- **Phase 8:** SQLite `TaskQueue` (DAG readiness, concurrency=1, idempotency, transient retries, restart reconciliation), `AgentProtocolBus` (validated/redacted `run_events` with `seq` replay), `AutonomousWorkflowEngine` (mode controls, bounded corrections, auto next-task unlock, phase gates), and upgraded `AgentControlPage.jsx`.
+- **Phase 9:** `VerificationAdapterRegistry` (Node ready, Python/Java unavailable, acceptance-test weakening detection), `ReviewEngine` (5-level severity, `EvidenceManifest` attribution, authoritative deterministic gates), `GeminiSupervisorAdapter` (runtime CLI discovery — honestly `unavailable` on this host), and `SupervisorSwitchService` (safe-boundary switching).
 
-## Phase 6 Completion Summary
-
-- **Electron & Runtime Hardening:** Upgraded Electron `36.9.5` -> `45.8.2` (`desktop-phase3.mjs`, `desktop-phase4.mjs`, `desktop-phase6.mjs` verified). Added `discoverTrustedNodeRuntime()` (`node-runtime.js`), `node --permission --allow-fs-read=<root> --allow-fs-write=<root> --test --test-isolation=none` verification isolation with stripped `env`, and Windows `taskkill /PID /T /F` process-tree cancellation tracking (`command-registry.js`).
-- **Privileged Approval & Task Control Plane:** Implemented `ApprovalService` (single-use, expiring, revision/workspace/task-bound, IPC-only resolution) and `DesktopTaskService` (`proposeTask`, `startAuthorizedTask`, `executeVerification`, `runSupervisorReview`, `createTaskCheckpoint`, `cancelRun`, startup crash recovery).
-- **Desktop UI & Live E2E (`PHASE6_LIVE_E2E_OK`):** Added `Create implementation task` in `DiscussionPage`, live `AgentControlPage` + `ApprovalsPage`, and completed a live end-to-end cycle with real Antigravity + ChatGPT SIWC (`CHANGES_REQUIRED` -> bounded correction -> `TASK_VERIFIED` + `CANCELED` test) with 9 screenshots.
-
----
-
-## Proposed Phase 7 Plan — Plan Graph, SQLite Migrations & Shared Memory
-
-**Goal:** Replace JSON state snapshots with versioned SQLite persistence and durable plan/task-graph management.
-
-### Proposed Scope
-1. **SQLite Persistence & Migrations:** Select an Electron-45-compatible SQLite driver, implement schema migrations (`projects`, `workspace_grants`, `plans`, `phases`, `tasks`, `dependencies`, `runs`, `run_events`, `approvals`, `review_findings`, `verification_results`, `checkpoints`), and migrate `AppStateStore`, `ConversationStore`, and `DesktopTaskService` cleanly.
-2. **Plan Graph & `.nexus/` Memory:** Enable persisted plan editing (owner-approved), dependency validation, scope-change approval gates, and atomic non-secret `.nexus/` exports (`REQUIREMENTS.md`, `ARCHITECTURE.md`, `PROJECT_PLAN.md`, `PROJECT_STATUS.json`).
-3. **Tests & Exit Gate:** Verify migration integrity, malformed task rejection, dependency enforcement, and zero regressions across Phases 1–6 tests.
+## Proposed Phase 10 Plan
+1. Integrated interactive terminal (PTY) via `node-pty` + `xterm.js` with strict workspace CWD and command audit logging.
+2. Live Monaco DiffEditor review drawer with inline line-level finding annotations and one-click correction dispatch.
+3. Optional container/OS sandbox integration when Docker Desktop or Windows AppContainer is enabled.
+4. Full SQLite backup/restore UI and retention management.
