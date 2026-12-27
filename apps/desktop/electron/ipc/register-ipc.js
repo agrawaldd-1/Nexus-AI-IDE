@@ -590,4 +590,62 @@ export function registerIpcHandlers({
       ownerConfirmed: true,
     });
   });
+
+  // Phase 8: Autonomous Multi-Task Workflow IPCs
+  const WorkflowProjectSchema = z.object({
+    projectId: z.string().min(1),
+    supervisorProvider: z.string().optional(),
+  });
+  const WorkflowDispatchSchema = z.object({
+    projectId: z.string().min(1),
+    taskId: z.string().min(1),
+    approvalId: z.string().min(1),
+    supervisorProvider: z.string().optional(),
+  });
+  const WorkflowVerifyReviewSchema = z.object({
+    projectId: z.string().min(1),
+    runId: z.string().min(1),
+    verificationApprovalId: z.string().min(1),
+  });
+  const WorkflowCancelSchema = z.object({
+    projectId: z.string().min(1),
+    runId: z.string().nullable().optional(),
+  });
+
+  ipcMain.handle('nexus:workflow-start', async (event, rawInput) => {
+    verify(event);
+    const { projectId, supervisorProvider } = WorkflowProjectSchema.parse(rawInput);
+    const active = workspaceService.activeWorkspace;
+    return backend.services.workflowEngine.startEligibleWorkflow(projectId, {
+      supervisorProvider: supervisorProvider || 'chatgpt',
+      workspacePath: active?.id === projectId ? active.path : undefined,
+    });
+  });
+
+  ipcMain.handle('nexus:workflow-dispatch', async (event, rawInput) => {
+    verify(event);
+    const { projectId, taskId, approvalId, supervisorProvider } = WorkflowDispatchSchema.parse(rawInput);
+    return backend.services.workflowEngine.executeApprovedTaskDispatch(projectId, {
+      taskId,
+      approvalId,
+      supervisorProvider: supervisorProvider || 'chatgpt',
+    });
+  });
+
+  ipcMain.handle('nexus:workflow-verify-review', async (event, rawInput) => {
+    verify(event);
+    const { projectId, runId, verificationApprovalId } = WorkflowVerifyReviewSchema.parse(rawInput);
+    const active = workspaceService.activeWorkspace;
+    return backend.services.workflowEngine.verifyAndReviewRun(projectId, {
+      runId,
+      verificationApprovalId,
+      workspacePath: active?.id === projectId ? active.path : undefined,
+    });
+  });
+
+  ipcMain.handle('nexus:workflow-cancel', async (event, rawInput) => {
+    verify(event);
+    const { projectId, runId } = WorkflowCancelSchema.parse(rawInput);
+    return backend.services.workflowEngine.cancelWorkflow(projectId, runId ?? null);
+  });
 }

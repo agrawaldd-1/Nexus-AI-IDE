@@ -3,6 +3,9 @@ import { ConversationStore } from '../../core/chat/conversation-store.js';
 import { ChatService } from '../../core/chat/chat-service.js';
 import { ApprovalService } from '../../core/permissions/approval-service.js';
 import { DesktopTaskService } from '../../core/orchestrator/desktop-task-service.js';
+import { TaskQueue } from '../../core/orchestrator/task-queue.js';
+import { AgentProtocolBus } from '../../core/orchestrator/agent-protocol.js';
+import { AutonomousWorkflowEngine } from '../../core/orchestrator/autonomous-workflow-engine.js';
 import { NexusDatabase } from '../../core/persistence/database.js';
 import { runMigrations } from '../../core/persistence/migrations.js';
 import { migrateLegacyJsonToSqlite } from '../../core/persistence/legacy-migrator.js';
@@ -50,6 +53,18 @@ export function createBackendServices(opts) {
       workspaceService,
       runsDir: opts.runsDir,
     });
+  const taskQueue = new TaskQueue({ db, planService });
+  const protocolBus = new AgentProtocolBus({ db, eventHub });
+  const workflowEngine = new AutonomousWorkflowEngine({
+    db,
+    planService,
+    memoryService,
+    taskQueue,
+    protocolBus,
+    desktopTaskService,
+    approvalService,
+    eventHub,
+  });
 
   let settings = {
     theme: 'dark',
@@ -163,6 +178,9 @@ export function createBackendServices(opts) {
     chatService,
     approvalService,
     desktopTaskService,
+    taskQueue,
+    protocolBus,
+    workflowEngine,
     planService,
     memoryService,
     memoryExportService,

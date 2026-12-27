@@ -16,6 +16,7 @@ import {
 import { useAppStore } from '../stores/app-store.js';
 import { useOrchestrationStore } from '../stores/orchestration-store.js';
 import { useWorkspaceStore } from '../stores/workspace-store.js';
+import { desktopApi } from '../services/desktop-api.js';
 
 function statusTone(status) {
   if (status === 'TASK_VERIFIED' || status === 'PASS' || status === 'completed') {
@@ -57,9 +58,23 @@ export function AgentControlPage() {
 
   const [modeTab, setModeTab] = useState('live');
   const [triggeringMock, setTriggeringMock] = useState(false);
+  const [workflowState, setWorkflowState] = useState(null);
+  const [workflowBusy, setWorkflowBusy] = useState(false);
+  const [workflowError, setWorkflowError] = useState('');
+
+  const loadWorkflowState = async () => {
+    if (!activeWorkspace?.id) return;
+    try {
+      const wf = await desktopApi.getWorkflowState(activeWorkspace.id);
+      setWorkflowState(wf);
+    } catch {
+      // Ignore when no plan exists yet.
+    }
+  };
 
   useEffect(() => {
     refreshAll(activeWorkspace?.id);
+    loadWorkflowState();
   }, [activeWorkspace?.id]);
 
   const chatgpt = providers.find((p) => p.id === 'chatgpt');
@@ -88,6 +103,56 @@ export function AgentControlPage() {
   const handleApproveAndVerify = async (approval) => {
     await resolveApproval(approval.approvalId, 'approve');
     await verifyRun(activeRun.runId, approval.approvalId);
+  };
+
+  const handleWorkflowStart = async () => {
+    if (!activeWorkspace?.id) return;
+    setWorkflowBusy(true);
+    setWorkflowError('');
+    try {
+      await desktopApi.workflowStart(activeWorkspace.id, settings.defaultSupervisor || 'chatgpt');
+      await Promise.all([refreshAll(activeWorkspace.id), loadWorkflowState()]);
+    } catch (err) {
+      setWorkflowError(err?.message || 'Failed to start eligible workflow.');
+    } finally {
+      setWorkflowBusy(false);
+    }
+  };
+
+  const handleWorkflowModeChange = async (nextMode) => {
+    if (!activeWorkspace?.id) return;
+    setWorkflowBusy(true);
+    setWorkflowError('');
+    try {
+      const wf = await desktopApi.setWorkflowMode(activeWorkspace.id, nextMode);
+      setWorkflowState(wf);
+    } catch (err) {
+      setWorkflowError(err?.message || 'Failed to change workflow mode.');
+    } finally {
+      setWorkflowBusy(false);
+    }
+  };
+
+  const handleStopSafeBoundary = async () => {
+    if (!activeWorkspace?.id) return;
+    setWorkflowBusy(true);
+    try {
+      const wf = await desktopApi.stopWorkflowSafeBoundary(activeWorkspace.id);
+      setWorkflowState(wf);
+    } finally {
+      setWorkflowBusy(false);
+    }
+  };
+
+  const handleAcknowledgeRecovery = async () => {
+    if (!activeWorkspace?.id) return;
+    setWorkflowBusy(true);
+    try {
+      await desktopApi.acknowledgeWorkflowRecovery(activeWorkspace.id);
+      await loadWorkflowState();
+    } finally {
+      setWorkflowBusy(false);
+    }
   };
 
   const handleRunMock = async () => {
@@ -152,9 +217,77 @@ export function AgentControlPage() {
         </div>
       </div>
 
-      {error && (
+      {(error || workflowError) && (
         <div className="rounded-lg border border-red-500/40 bg-red-500/10 px-3 py-2 text-xs text-red-300">
-          {error}
+          {workflowError || error}
+        </div>
+      )}
+
+      {modeTab === 'live' && activeWorkspace && workflowState && (
+        <div
+          data-testid="autonomous-workflow-bar"
+          className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[var(--nexus-border)] bg-[var(--nexus-panel)] px-4 py-3 text-xs"
+        >
+          <div className="flex flex-wrap items-center gap-3">
+            <div>
+              <span className="text-[var(--nexus-muted)]">Mode: </span>
+              <select
+                data-testid="workflow-mode-select"
+                value={workflowState.mode}
+                disabled={workflowBusy}
+                onChange={(e) => handleWorkflowModeChange(e.target.value)}
+                className="rounded border border-[var(--nexus-border)] bg-[#0E151E] px-2 py-1 text-xs text-[#F1F5F9]"
+              >
+                <option value="DISCUSSION">DISCUSSION (Read-Only)</option>
+                <option value="MANUAL">MANUAL</option>
+                <option value="SEMI_AUTONOMOUS">SEMI_AUTONOMOUS</option>
+                <option value="PAUSED">PAUSED</option>
+                <option value="STOPPED">STOPPED</option>
+              </select>
+            </div>
+            <div className="text-[11px] text-[var(--nexus-muted)]">
+              Plan Progress:{' '}
+              <strong className="text-[#F1F5F9]">
+                {workflowState.verifiedCount}/{workflowState.totalTasks} verified
+              </strong>{' '}
+              · Queue: {workflowState.queue?.counts?.queued ?? 0} queued,{' '}
+              {workflowState.queue?.counts?.running ?? 0} running,{' '}
+              {workflowState.queue?.counts?.completed ?? 0} completed
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            {workflowState.recoveryPending && (
+              <button
+                type="button"
+                data-testid="ack-recovery-btn"
+                disabled={workflowBusy}
+                onClick={handleAcknowledgeRecovery}
+                className="rounded-lg bg-amber-500 px-3 py-1.5 text-xs font-semibold text-[#081217] hover:bg-amber-400"
+              >
+                Acknowledge Recovery
+              </button>
+            )}
+            <button
+              type="button"
+              data-testid="start-eligible-workflow-btn"
+              disabled={workflowBusy || !workflowState.hasActivePlan || workflowState.recoveryPending}
+              onClick={handleWorkflowStart}
+              className="inline-flex items-center gap-1.5 rounded-lg bg-[var(--nexus-accent)] px-3 py-1.5 text-xs font-semibold text-[#081217] hover:opacity-90 disabled:opacity-50"
+            >
+              <Play size={12} />
+              Start Eligible Workflow
+            </button>
+            <button
+              type="button"
+              data-testid="stop-safe-boundary-btn"
+              disabled={workflowBusy}
+              onClick={handleStopSafeBoundary}
+              className="rounded-lg border border-[var(--nexus-border)] bg-[#0E151E] px-2.5 py-1.5 text-xs text-[#F1F5F9] hover:border-amber-400"
+            >
+              Stop Safe Boundary
+            </button>
+          </div>
         </div>
       )}
 

@@ -455,6 +455,71 @@ export function createApp(opts) {
     }
   });
 
+  // Phase 8: Autonomous workflow, SQLite task queue, and incremental event replay
+  app.get('/api/projects/:projectId/workflow', (req, res) => {
+    res.json(services.workflowEngine.getProjectWorkflowState(req.params.projectId));
+  });
+
+  app.post('/api/projects/:projectId/workflow/mode', (req, res, next) => {
+    try {
+      const mode = String(req.body?.mode || '');
+      res.json(services.workflowEngine.setMode(req.params.projectId, mode));
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  app.post('/api/projects/:projectId/workflow/start', (req, res, next) => {
+    try {
+      const result = services.workflowEngine.startEligibleWorkflow(req.params.projectId, {
+        supervisorProvider: req.body?.supervisorProvider || 'chatgpt',
+        workspacePath: req.body?.workspacePath,
+      });
+      res.status(200).json(result);
+    } catch (err) {
+      if (err?.name === 'PermissionDeniedError') {
+        err.status = err.status || 403;
+      }
+      next(err);
+    }
+  });
+
+  app.post('/api/projects/:projectId/workflow/stop', (req, res) => {
+    res.json(services.workflowEngine.requestSafeBoundaryStop(req.params.projectId));
+  });
+
+  app.post('/api/projects/:projectId/workflow/cancel', async (req, res, next) => {
+    try {
+      const out = await services.workflowEngine.cancelWorkflow(
+        req.params.projectId,
+        req.body?.runId || null,
+      );
+      res.json(out);
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  app.post('/api/projects/:projectId/workflow/acknowledge-recovery', (req, res) => {
+    res.json(
+      services.workflowEngine.acknowledgeRecovery(
+        req.params.projectId,
+        req.body?.recoveryId || null,
+      ),
+    );
+  });
+
+  app.get('/api/projects/:projectId/queue', (req, res) => {
+    res.json(services.taskQueue.getQueueStatus(req.params.projectId));
+  });
+
+  app.get('/api/events/replay', (req, res) => {
+    const afterSeq = Number(req.query?.afterSeq ?? 0) || 0;
+    const projectId = typeof req.query?.projectId === 'string' ? req.query.projectId : null;
+    const limit = Number(req.query?.limit ?? 100) || 100;
+    res.json({ events: services.protocolBus.listAfterSeq(afterSeq, { projectId, limit }) });
+  });
+
   app.get('/api/settings', (_req, res) => {
     res.json({ settings: services.getSettings() });
   });

@@ -88,4 +88,22 @@ export const desktopApi = {
   getProjectMemory: (projectId, query) =>
     getBridge().apiRequest('GET', `/api/projects/${encodeURIComponent(projectId)}/memory`, undefined, query),
   exportProjectMemory: () => getBridge().exportProjectMemory(),
+
+  // Phase 8: Autonomous Multi-Task Workflow & Queue
+  getWorkflowState: (projectId) =>
+    getBridge().apiRequest('GET', `/api/projects/${encodeURIComponent(projectId)}/workflow`),
+  setWorkflowMode: (projectId, mode) =>
+    getBridge().apiRequest('POST', `/api/projects/${encodeURIComponent(projectId)}/workflow/mode`, { mode }),
+  stopWorkflowSafeBoundary: (projectId) =>
+    getBridge().apiRequest('POST', `/api/projects/${encodeURIComponent(projectId)}/workflow/stop`, {}),
+  acknowledgeWorkflowRecovery: (projectId, recoveryId) =>
+    getBridge().apiRequest('POST', `/api/projects/${encodeURIComponent(projectId)}/workflow/acknowledge-recovery`, { recoveryId }),
+  workflowStart: (projectId, supervisorProvider) =>
+    getBridge().workflowStart(projectId, supervisorProvider),
+  workflowDispatch: (projectId, taskId, approvalId, supervisorProvider) =>
+    getBridge().workflowDispatch(projectId, taskId, approvalId, supervisorProvider),
+  workflowVerifyAndReview: (projectId, runId, verificationApprovalId) =>
+    getBridge().workflowVerifyAndReview(projectId, runId, verificationApprovalId),
+  workflowCancel: (projectId, runId) =>
+    getBridge().workflowCancel(projectId, runId),
 };

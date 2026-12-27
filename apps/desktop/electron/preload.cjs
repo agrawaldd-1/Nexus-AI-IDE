@@ -65,4 +65,14 @@ contextBridge.exposeInMainWorld('nexus', {
   approvePlanRevision: (planId, revision) =>
     ipcRenderer.invoke('nexus:plan-approve', { planId, revision }),
   exportProjectMemory: () => ipcRenderer.invoke('nexus:memory-export'),
+
+  // Phase 8: Autonomous Multi-Task Workflow
+  workflowStart: (projectId, supervisorProvider) =>
+    ipcRenderer.invoke('nexus:workflow-start', { projectId, supervisorProvider }),
+  workflowDispatch: (projectId, taskId, approvalId, supervisorProvider) =>
+    ipcRenderer.invoke('nexus:workflow-dispatch', { projectId, taskId, approvalId, supervisorProvider }),
+  workflowVerifyAndReview: (projectId, runId, verificationApprovalId) =>
+    ipcRenderer.invoke('nexus:workflow-verify-review', { projectId, runId, verificationApprovalId }),
+  workflowCancel: (projectId, runId) =>
+    ipcRenderer.invoke('nexus:workflow-cancel', { projectId, runId }),
 });
