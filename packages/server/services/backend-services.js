@@ -9,6 +9,12 @@ import { AutonomousWorkflowEngine } from '../../core/orchestrator/autonomous-wor
 import { VerificationAdapterRegistry } from '../../core/verification/adapter-registry.js';
 import { ReviewEngine } from '../../core/orchestrator/review-engine.js';
 import { SupervisorSwitchService } from '../../core/orchestrator/supervisor-switch-service.js';
+import { ProcessManager } from '../../core/processes/process-manager.js';
+import { TerminalService } from '../../core/terminal/terminal-service.js';
+import { GitControlService } from '../../core/workspace/git-control-service.js';
+import { CheckpointService } from '../../core/checkpoints/checkpoint-service.js';
+import { ExecutionPolicyService } from '../../core/permissions/execution-policy-service.js';
+import { AssetStudioService } from '../../core/assets/asset-studio-service.js';
 import { NexusDatabase } from '../../core/persistence/database.js';
 import { runMigrations } from '../../core/persistence/migrations.js';
 import { migrateLegacyJsonToSqlite } from '../../core/persistence/legacy-migrator.js';
@@ -70,6 +76,12 @@ export function createBackendServices(opts) {
     desktopTaskService,
     memoryService,
   });
+  const processManager = new ProcessManager({ eventHub });
+  const terminalService = new TerminalService({ processManager, eventHub });
+  const gitControlService = new GitControlService();
+  const checkpointService = new CheckpointService({ db, snapshotRoot: opts.checkpointsDir });
+  const policyService = new ExecutionPolicyService(db);
+  const assetStudioService = new AssetStudioService();
   const workflowEngine = new AutonomousWorkflowEngine({
     db,
     planService,
@@ -79,6 +91,8 @@ export function createBackendServices(opts) {
     desktopTaskService,
     approvalService,
     eventHub,
+    policyService,
+    checkpointService,
   });
 
   let settings = {
@@ -198,6 +212,12 @@ export function createBackendServices(opts) {
     verificationAdapterRegistry,
     reviewEngine,
     supervisorSwitchService,
+    processManager,
+    terminalService,
+    gitControlService,
+    checkpointService,
+    policyService,
+    assetStudioService,
     workflowEngine,
     planService,
     memoryService,

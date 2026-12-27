@@ -105,3 +105,22 @@
   - `phaseApprovals`: `["plan-7918f21f:r1:phase-1"]` (premature Task C dispatch & premature `workflowStart` rejected with `phase_gate_approval_required` before approval)
   - Restart durability during approved pending Task A and final post-completion restart persistence both verified.
 - **Regression Suite:** `npm.cmd test` → **17/17 files, 85/85 tests passed**; `desktop-phase3..9.mjs` + `desktop-phase7-9.mjs` all passed (exit 0); `npm.cmd run desktop:build` passed (`31.05s`).
+
+
+---
+
+# Phase 10–14 Implementation Report (2026-12-27)
+
+## Summary
+- **Branch:** `feature/phase-10-14-desktop-release` (branched from `fix/phase-9-1-final-acceptance` @ `cadf728`, reconciling `origin/main` `2581bd9` + Phase 9.1 commits `047900a`, `147dca7`, `cadf728`).
+- **Release Classification:** `BETA_RELEASE` / `DESKTOP_PREVIEW` (`0.2.0-beta.1`).
+- **Phase 10:** Integrated `xterm.js` + `node-pty` multi-tab terminal (`TerminalService`), dev `ProcessManager`, `GitControlService`, `CheckpointService`, `BottomPanel.jsx`, and `SourceControlPanel.jsx`.
+- **Phase 11:** SQLite Migration v3 (`execution_policies`, `execution_budgets`), `ExecutionPolicyService` (7 modes, opt-in `AUTONOMOUS` via `nexus:policy-approve`), and budget enforcement in `AutonomousWorkflowEngine`.
+- **Phase 12:** `SecurityAuditService` (`GET /api/security/audit`), `docs/SECURITY_THREAT_MODEL.md` (22 threats), and `tests/unit/phase12-security-matrix.test.js`.
+- **Phase 13:** `ClaudeSupervisorAdapter` (`unavailable` when `claude` CLI absent), `AssetStudioService`, and sandboxed `PreviewPage.jsx`.
+- **Phase 14:** `electron-builder` Windows NSIS x64 installer (`release/Nexus-AI-IDE-Setup-0.2.0-beta.1.exe`, `145730117` bytes, `SHA256=CFBBC5D0FF14BFAB2BEC0AF23A53A79A228D2779D0B13F2E9BF5AB8CDE019978`, unsigned), `tests/e2e/desktop-phase14.mjs` (`PHASE14_PACKAGED_E2E_OK`), and release documentation in `docs/`.
+
+## Known Limitations
+- **OS/Container Isolation:** `DOCKER_UNAVAILABLE`; real-project autonomous execution remains `BLOCKED_ISOLATION_UNAVAILABLE` (disposable fixtures only).
+- **Gemini & Claude Supervisors:** Remain `unavailable` until official CLIs/runtimes are installed and validated.
+- **Installer Signing:** Unsigned (`no code signing certificate configured`).

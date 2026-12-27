@@ -1,4 +1,5 @@
 import express from 'express';
+import { getSecurityAuditStatus } from '../core/security/security-audit-service.js';
 import {
   CreateConversationSchema,
   ProposeTaskSchema,
@@ -62,8 +63,8 @@ export function createApp(opts) {
   app.get('/api/app/info', (_req, res) => {
     res.json({
       name: 'Nexus AI IDE',
-      version: opts.appVersion ?? '0.2.0',
-      phase: 'phase-5',
+      version: opts.appVersion ?? '0.2.0-beta.1',
+      phase: 'phase-14',
       capabilities: {
         mockRuns: true,
         liveWorkspaceEditor: true,
@@ -513,6 +514,15 @@ export function createApp(opts) {
     res.json(services.taskQueue.getQueueStatus(req.params.projectId));
   });
 
+  // Phase 11: Read-only Execution Policy & Durable Budget inspection
+  app.get('/api/projects/:projectId/policy', (req, res) => {
+    res.json({ policy: services.policyService.getActivePolicy(req.params.projectId) });
+  });
+
+  app.get('/api/projects/:projectId/budgets', (req, res) => {
+    res.json({ budget: services.policyService.getBudget(req.params.projectId) });
+  });
+
   app.get('/api/events/replay', (req, res) => {
     const afterSeq = Number(req.query?.afterSeq ?? 0) || 0;
     const projectId = typeof req.query?.projectId === 'string' ? req.query.projectId : null;
@@ -523,6 +533,19 @@ export function createApp(opts) {
   // Phase 9: Verification adapters, Gemini runtime discovery, and safe-boundary Supervisor switch
   app.get('/api/verification/adapters', (_req, res) => {
     res.json({ adapters: services.verificationAdapterRegistry.listAdapters() });
+  });
+
+  app.get('/api/security/audit', (_req, res) => {
+    res.json(getSecurityAuditStatus());
+  });
+
+  // Phase 13: Asset Studio read routes
+  app.get('/api/assets', (_req, res) => {
+    const active = services.desktopTaskService.workspaceService?.activeWorkspace;
+    res.json({
+      generation: services.assetStudioService.getGenerationStatus(),
+      assets: active ? services.assetStudioService.listAssets(active.path) : [],
+    });
   });
 
   app.get('/api/providers/gemini/status', async (_req, res, next) => {
@@ -555,6 +578,84 @@ export function createApp(opts) {
     } catch (err) {
       if (err?.name === 'PermissionDeniedError') err.status = 409;
       if (err?.name === 'UnsupportedCapabilityError') err.status = 400;
+      next(err);
+    }
+  });
+
+  // Phase 10: Read-only Terminal, Process, Git & Checkpoint inspection routes (mutations via privileged IPC)
+  app.get('/api/terminal/capabilities', (_req, res) => {
+    res.json(services.terminalService.getCapabilities());
+  });
+
+  app.get('/api/terminal/sessions', (req, res) => {
+    const projectId = typeof req.query?.projectId === 'string' ? req.query.projectId : null;
+    res.json({ sessions: services.terminalService.listSessions(projectId) });
+  });
+
+  app.get('/api/terminal/sessions/:termId/scrollback', (req, res) => {
+    const out = services.terminalService.getScrollback(req.params.termId);
+    if (!out) {
+      res.status(404).json({ error: { code: 'not_found', message: 'Terminal session not found.' } });
+      return;
+    }
+    res.json(out);
+  });
+
+  app.get('/api/processes', (req, res) => {
+    const projectId = typeof req.query?.projectId === 'string' ? req.query.projectId : null;
+    res.json({ processes: services.processManager.listProcesses(projectId) });
+  });
+
+  app.get('/api/processes/:processRecordId/output', (req, res) => {
+    const out = services.processManager.getOutput(req.params.processRecordId);
+    if (!out) {
+      res.status(404).json({ error: { code: 'not_found', message: 'Process not found.' } });
+      return;
+    }
+    res.json(out);
+  });
+
+  app.get('/api/git/detailed-status', (_req, res, next) => {
+    try {
+      const active = services.desktopTaskService.workspaceService?.activeWorkspace;
+      if (!active) {
+        res.json({ isGitRepo: false, branch: null, staged: [], unstaged: [], untracked: [] });
+        return;
+      }
+      res.json(services.gitControlService.getDetailedStatus(active.path));
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  app.get('/api/git/branches', (_req, res) => {
+    const active = services.desktopTaskService.workspaceService?.activeWorkspace;
+    res.json({ branches: active ? services.gitControlService.getBranches(active.path) : [] });
+  });
+
+  app.get('/api/git/history', (req, res) => {
+    const active = services.desktopTaskService.workspaceService?.activeWorkspace;
+    const limit = Number(req.query?.limit ?? 20) || 20;
+    res.json({ commits: active ? services.gitControlService.getCommitHistory(active.path, limit) : [] });
+  });
+
+  app.get('/api/checkpoints', (req, res) => {
+    const active = services.desktopTaskService.workspaceService?.activeWorkspace;
+    const projectId = typeof req.query?.projectId === 'string' ? req.query.projectId : active?.id;
+    res.json({ checkpoints: projectId ? services.checkpointService.listCheckpoints(projectId) : [] });
+  });
+
+  app.post('/api/checkpoints/:checkpointId/preview', (req, res, next) => {
+    try {
+      const active = services.desktopTaskService.workspaceService?.activeWorkspace;
+      const unsavedPaths = Array.isArray(req.body?.unsavedPaths) ? req.body.unsavedPaths : [];
+      res.json(
+        services.checkpointService.previewRestore(req.params.checkpointId, {
+          workspaceRoot: active?.path,
+          unsavedPaths,
+        }),
+      );
+    } catch (err) {
       next(err);
     }
   });

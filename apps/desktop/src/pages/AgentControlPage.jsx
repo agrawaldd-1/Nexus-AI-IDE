@@ -291,8 +291,10 @@ export function AgentControlPage() {
                 <option value="DISCUSSION">DISCUSSION (Read-Only)</option>
                 <option value="MANUAL">MANUAL</option>
                 <option value="SEMI_AUTONOMOUS">SEMI_AUTONOMOUS</option>
+                <option value="AUTONOMOUS">AUTONOMOUS (Opt-in)</option>
                 <option value="PAUSED">PAUSED</option>
                 <option value="STOPPED">STOPPED</option>
+                <option value="RECOVERY_REQUIRED">RECOVERY_REQUIRED</option>
               </select>
             </div>
             <div className="text-[11px] text-[var(--nexus-muted)]">
@@ -338,6 +340,30 @@ export function AgentControlPage() {
             >
               <Play size={12} />
               Start Eligible Workflow
+            </button>
+            <button
+              type="button"
+              data-testid="approve-policy-btn"
+              disabled={workflowBusy || !workflowState.hasActivePlan}
+              onClick={async () => {
+                setWorkflowBusy(true);
+                setWorkflowError('');
+                try {
+                  await desktopApi.approveExecutionPolicy({
+                    projectId: activeWorkspace.id,
+                    planRevision: workflowState.plan?.current_revision ?? 1,
+                    phaseTransitionPolicy: 'auto_low_risk',
+                  });
+                  await loadWorkflowState();
+                } catch (err) {
+                  setWorkflowError(err?.message || 'Policy approval failed.');
+                } finally {
+                  setWorkflowBusy(false);
+                }
+              }}
+              className="rounded-lg border border-[var(--nexus-accent)]/50 bg-[#0E1B20] px-2.5 py-1.5 text-xs text-[var(--nexus-accent)] hover:bg-[var(--nexus-accent)]/10 disabled:opacity-50"
+            >
+              {workflowState.policy ? `Policy v${workflowState.policy.revision} Approved` : 'Approve Policy'}
             </button>
             <button
               type="button"

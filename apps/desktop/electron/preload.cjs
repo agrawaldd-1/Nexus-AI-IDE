@@ -77,4 +77,22 @@ contextBridge.exposeInMainWorld('nexus', {
     ipcRenderer.invoke('nexus:workflow-cancel', { projectId, runId }),
   approvePhaseGate: (projectId, phaseId) =>
     ipcRenderer.invoke('nexus:phase-approve', { projectId, phaseId }),
+
+  // Phase 10: Integrated Terminal, Process Control, Local Git & Checkpoints
+  terminalCreate: (opts) => ipcRenderer.invoke('nexus:term-create', opts),
+  terminalWrite: (termId, data) => ipcRenderer.invoke('nexus:term-write', { termId, data }),
+  terminalResize: (termId, cols, rows) => ipcRenderer.invoke('nexus:term-resize', { termId, cols, rows }),
+  terminalRename: (termId, name) => ipcRenderer.invoke('nexus:term-rename', { termId, name }),
+  terminalClose: (termId) => ipcRenderer.invoke('nexus:term-close', { termId }),
+  processStop: (processRecordId) => ipcRenderer.invoke('nexus:process-stop', { processRecordId }),
+  gitInit: () => ipcRenderer.invoke('nexus:git-init'),
+  gitStage: (relPaths) => ipcRenderer.invoke('nexus:git-stage', { relPaths }),
+  gitUnstage: (relPaths) => ipcRenderer.invoke('nexus:git-unstage', { relPaths }),
+  gitCommit: (message) => ipcRenderer.invoke('nexus:git-commit', { message }),
+  gitCreateBranch: (branchName) => ipcRenderer.invoke('nexus:git-branch', { branchName }),
+  checkpointCreate: (opts) => ipcRenderer.invoke('nexus:checkpoint-create', opts),
+  checkpointRestore: (opts) => ipcRenderer.invoke('nexus:checkpoint-restore', opts),
+
+  // Phase 11: Execution Policy Approval
+  approveExecutionPolicy: (opts) => ipcRenderer.invoke('nexus:policy-approve', opts),
 });

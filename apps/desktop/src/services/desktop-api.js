@@ -117,4 +117,40 @@ export const desktopApi = {
       supervisorId,
       secondaryReviewer,
     }),
+
+  // Phase 10: Terminal, Process Manager, Local Git & Checkpoints
+  getTerminalCapabilities: () => getBridge().apiRequest('GET', '/api/terminal/capabilities'),
+  listTerminalSessions: (projectId) =>
+    getBridge().apiRequest('GET', '/api/terminal/sessions', undefined, projectId ? { projectId } : undefined),
+  getTerminalScrollback: (termId) =>
+    getBridge().apiRequest('GET', `/api/terminal/sessions/${encodeURIComponent(termId)}/scrollback`),
+  terminalCreate: (opts) => getBridge().terminalCreate(opts),
+  terminalWrite: (termId, data) => getBridge().terminalWrite(termId, data),
+  terminalResize: (termId, cols, rows) => getBridge().terminalResize(termId, cols, rows),
+  terminalRename: (termId, name) => getBridge().terminalRename(termId, name),
+  terminalClose: (termId) => getBridge().terminalClose(termId),
+  listProcesses: (projectId) =>
+    getBridge().apiRequest('GET', '/api/processes', undefined, projectId ? { projectId } : undefined),
+  processStop: (processRecordId) => getBridge().processStop(processRecordId),
+  getGitDetailedStatus: () => getBridge().apiRequest('GET', '/api/git/detailed-status'),
+  getGitBranches: () => getBridge().apiRequest('GET', '/api/git/branches'),
+  getGitHistory: (limit = 20) => getBridge().apiRequest('GET', '/api/git/history', undefined, { limit: String(limit) }),
+  gitInit: () => getBridge().gitInit(),
+  gitStage: (relPaths) => getBridge().gitStage(relPaths),
+  gitUnstage: (relPaths) => getBridge().gitUnstage(relPaths),
+  gitCommit: (message) => getBridge().gitCommit(message),
+  gitCreateBranch: (branchName) => getBridge().gitCreateBranch(branchName),
+  listCheckpoints: (projectId) =>
+    getBridge().apiRequest('GET', '/api/checkpoints', undefined, projectId ? { projectId } : undefined),
+  checkpointCreate: (opts) => getBridge().checkpointCreate(opts),
+  checkpointPreviewRestore: (checkpointId, unsavedPaths = []) =>
+    getBridge().apiRequest('POST', `/api/checkpoints/${encodeURIComponent(checkpointId)}/preview`, { unsavedPaths }),
+  checkpointRestore: (opts) => getBridge().checkpointRestore(opts),
+
+  // Phase 11: Execution Policy & Budgets
+  getExecutionPolicy: (projectId) =>
+    getBridge().apiRequest('GET', `/api/projects/${encodeURIComponent(projectId)}/policy`),
+  getExecutionBudget: (projectId) =>
+    getBridge().apiRequest('GET', `/api/projects/${encodeURIComponent(projectId)}/budgets`),
+  approveExecutionPolicy: (opts) => getBridge().approveExecutionPolicy(opts),
 };

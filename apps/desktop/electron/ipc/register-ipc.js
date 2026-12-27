@@ -689,4 +689,225 @@ export function registerIpcHandlers({
       ownerConfirmed: true,
     });
   });
+
+  // Phase 10: Manual Terminal, Process Stop, Controlled Local Git & Safe Checkpoint Restore
+  const TermCreateSchema = z.object({
+    shell: z.enum(['powershell', 'cmd']).default('powershell'),
+    name: z.string().max(60).optional(),
+    cols: z.number().int().min(20).max(400).optional(),
+    rows: z.number().int().min(5).max(200).optional(),
+  });
+  const TermWriteSchema = z.object({ termId: z.string().min(1), data: z.string().max(16384) });
+  const TermResizeSchema = z.object({ termId: z.string().min(1), cols: z.number().int().min(20).max(400), rows: z.number().int().min(5).max(200) });
+  const TermRenameSchema = z.object({ termId: z.string().min(1), name: z.string().min(1).max(60) });
+  const TermIdSchema = z.object({ termId: z.string().min(1) });
+  const ProcessStopSchema = z.object({ processRecordId: z.string().min(1) });
+  const GitPathsSchema = z.object({ relPaths: z.array(z.string().min(1)).max(200) });
+  const GitCommitSchema = z.object({ message: z.string().min(1).max(500) });
+  const GitBranchSchema = z.object({ branchName: z.string().min(1).max(120) });
+  const CheckpointCreateSchema = z.object({ type: z.string().optional(), label: z.string().max(120).optional() });
+  const CheckpointRestoreSchema = z.object({
+    checkpointId: z.string().min(1),
+    selectedFiles: z.array(z.string()).nullable().optional(),
+    unsavedPaths: z.array(z.string()).optional(),
+  });
+
+  ipcMain.handle('nexus:term-create', async (event, rawInput) => {
+    verify(event);
+    const active = workspaceService.activeWorkspace;
+    if (!active) throw new Error('No active workspace open.');
+    const input = TermCreateSchema.parse(rawInput ?? {});
+    return backend.services.terminalService.createSession({
+      workspaceRoot: active.path,
+      projectId: active.id,
+      workspaceId: active.id,
+      ...input,
+    });
+  });
+
+  ipcMain.handle('nexus:term-write', async (event, rawInput) => {
+    verify(event);
+    const { termId, data } = TermWriteSchema.parse(rawInput);
+    return backend.services.terminalService.writeInput(termId, data);
+  });
+
+  ipcMain.handle('nexus:term-resize', async (event, rawInput) => {
+    verify(event);
+    const { termId, cols, rows } = TermResizeSchema.parse(rawInput);
+    return backend.services.terminalService.resize(termId, cols, rows);
+  });
+
+  ipcMain.handle('nexus:term-rename', async (event, rawInput) => {
+    verify(event);
+    const { termId, name } = TermRenameSchema.parse(rawInput);
+    return backend.services.terminalService.renameSession(termId, name);
+  });
+
+  ipcMain.handle('nexus:term-close', async (event, rawInput) => {
+    verify(event);
+    const { termId } = TermIdSchema.parse(rawInput);
+    return backend.services.terminalService.closeSession(termId);
+  });
+
+  ipcMain.handle('nexus:process-stop', async (event, rawInput) => {
+    verify(event);
+    const { processRecordId } = ProcessStopSchema.parse(rawInput);
+    return backend.services.processManager.stopProcess(processRecordId);
+  });
+
+  ipcMain.handle('nexus:git-init', async (event) => {
+    verify(event);
+    const active = workspaceService.activeWorkspace;
+    if (!active) throw new Error('No active workspace open.');
+    const win = getWindow?.();
+    const res = await dialog.showMessageBox(win ?? undefined, {
+      type: 'question',
+      buttons: ['Cancel', 'Initialize Git'],
+      defaultId: 0,
+      cancelId: 0,
+      noLink: true,
+      title: 'Nexus AI IDE — Initialize Git Repository',
+      message: `Initialize a local Git repository in ${active.name}?`,
+    });
+    if (res.response !== 1) throw new Error('Git init canceled by owner.');
+    return backend.services.gitControlService.initRepo(active.path, { privilegedCaller: true, ownerConfirmed: true });
+  });
+
+  ipcMain.handle('nexus:git-stage', async (event, rawInput) => {
+    verify(event);
+    const active = workspaceService.activeWorkspace;
+    if (!active) throw new Error('No active workspace open.');
+    const { relPaths } = GitPathsSchema.parse(rawInput);
+    return backend.services.gitControlService.stageFiles(active.path, relPaths);
+  });
+
+  ipcMain.handle('nexus:git-unstage', async (event, rawInput) => {
+    verify(event);
+    const active = workspaceService.activeWorkspace;
+    if (!active) throw new Error('No active workspace open.');
+    const { relPaths } = GitPathsSchema.parse(rawInput);
+    return backend.services.gitControlService.unstageFiles(active.path, relPaths);
+  });
+
+  ipcMain.handle('nexus:git-commit', async (event, rawInput) => {
+    verify(event);
+    const active = workspaceService.activeWorkspace;
+    if (!active) throw new Error('No active workspace open.');
+    const { message } = GitCommitSchema.parse(rawInput);
+    const win = getWindow?.();
+    const res = await dialog.showMessageBox(win ?? undefined, {
+      type: 'question',
+      buttons: ['Cancel', 'Create Local Commit'],
+      defaultId: 0,
+      cancelId: 0,
+      noLink: true,
+      title: 'Nexus AI IDE — Create Local Git Commit',
+      message: `Commit staged changes in ${active.name}?`,
+      detail: `Message: ${message}`,
+    });
+    if (res.response !== 1) throw new Error('Git commit canceled by owner.');
+    return backend.services.gitControlService.createLocalCommit(active.path, message, {
+      privilegedCaller: true,
+      ownerConfirmed: true,
+    });
+  });
+
+  ipcMain.handle('nexus:git-branch', async (event, rawInput) => {
+    verify(event);
+    const active = workspaceService.activeWorkspace;
+    if (!active) throw new Error('No active workspace open.');
+    const { branchName } = GitBranchSchema.parse(rawInput);
+    const win = getWindow?.();
+    const res = await dialog.showMessageBox(win ?? undefined, {
+      type: 'question',
+      buttons: ['Cancel', 'Create Branch'],
+      defaultId: 0,
+      cancelId: 0,
+      noLink: true,
+      title: 'Nexus AI IDE — Create Local Branch',
+      message: `Create and switch to local branch "${branchName}"?`,
+    });
+    if (res.response !== 1) throw new Error('Branch creation canceled by owner.');
+    return backend.services.gitControlService.createLocalBranch(active.path, branchName, {
+      privilegedCaller: true,
+      ownerConfirmed: true,
+    });
+  });
+
+  ipcMain.handle('nexus:checkpoint-create', async (event, rawInput) => {
+    verify(event);
+    const active = workspaceService.activeWorkspace;
+    if (!active) throw new Error('No active workspace open.');
+    const input = CheckpointCreateSchema.parse(rawInput ?? {});
+    return backend.services.checkpointService.createCheckpoint({
+      projectId: active.id,
+      workspaceRoot: active.path,
+      type: input.type || 'manual',
+      label: input.label || null,
+      ownerApproved: true,
+    });
+  });
+
+  ipcMain.handle('nexus:checkpoint-restore', async (event, rawInput) => {
+    verify(event);
+    const active = workspaceService.activeWorkspace;
+    if (!active) throw new Error('No active workspace open.');
+    const { checkpointId, selectedFiles, unsavedPaths } = CheckpointRestoreSchema.parse(rawInput);
+    const preview = backend.services.checkpointService.previewRestore(checkpointId, {
+      workspaceRoot: active.path,
+      unsavedPaths: unsavedPaths ?? [],
+    });
+    const win = getWindow?.();
+    const res = await dialog.showMessageBox(win ?? undefined, {
+      type: 'warning',
+      buttons: ['Cancel', 'Restore Selected Files'],
+      defaultId: 0,
+      cancelId: 0,
+      noLink: true,
+      title: 'Nexus AI IDE — Restore Local Checkpoint',
+      message: `Restore ${selectedFiles ? selectedFiles.length : preview.filesToChange.length} file(s) from "${preview.label}"?`,
+      detail: `A safety backup will be created automatically. Unrelated new files (${preview.unrelatedUserChanges.length}) will be preserved.`,
+    });
+    if (res.response !== 1) throw new Error('Checkpoint restore canceled by owner.');
+    return backend.services.checkpointService.applyRestore(checkpointId, {
+      workspaceRoot: active.path,
+      selectedFiles: selectedFiles ?? null,
+      unsavedPaths: unsavedPaths ?? [],
+      privilegedCaller: true,
+      ownerConfirmed: true,
+    });
+  });
+
+  // Phase 11: Immutable Execution Policy Approval (required for opt-in AUTONOMOUS mode)
+  const PolicyApproveSchema = z.object({
+    projectId: z.string().min(1),
+    planRevision: z.number().int().min(1).default(1),
+    maxTotalTasks: z.number().int().min(1).max(100).default(20),
+    maxCorrections: z.number().int().min(1).max(3).default(3),
+    phaseTransitionPolicy: z.enum(['require_owner_approval', 'auto_low_risk']).default('require_owner_approval'),
+  });
+
+  ipcMain.handle('nexus:policy-approve', async (event, rawInput) => {
+    verify(event);
+    const input = PolicyApproveSchema.parse(rawInput);
+    const win = getWindow?.();
+    const res = await dialog.showMessageBox(win ?? undefined, {
+      type: 'question',
+      buttons: ['Cancel', 'Approve Execution Policy'],
+      defaultId: 0,
+      cancelId: 0,
+      noLink: true,
+      title: 'Nexus AI IDE — Approve Autonomous Execution Policy',
+      message: `Approve bounded Execution Policy for ${input.projectId} (Plan rev ${input.planRevision})?`,
+      detail: `Max tasks: ${input.maxTotalTasks}, Max corrections/task: ${input.maxCorrections}, Phase policy: ${input.phaseTransitionPolicy}. Sensitive actions still require approval.`,
+    });
+    if (res.response !== 1) {
+      throw new Error('Execution policy approval canceled by owner.');
+    }
+    return backend.services.policyService.approvePolicy({
+      ...input,
+      privilegedCaller: true,
+      ownerConfirmed: true,
+    });
+  });
 }

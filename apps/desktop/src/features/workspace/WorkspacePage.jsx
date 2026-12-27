@@ -20,6 +20,8 @@ import { desktopApi } from '../../services/desktop-api.js';
 import { useAppStore } from '../../stores/app-store.js';
 import { useWorkspaceStore } from '../../stores/workspace-store.js';
 import { MonacoEditorView } from '../editor/MonacoEditorView.jsx';
+import { BottomPanel } from '../../components/BottomPanel.jsx';
+import { SourceControlPanel } from '../../components/SourceControlPanel.jsx';
 
 function TreeNode({
   entry,
@@ -454,40 +456,12 @@ export function WorkspacePage() {
         )}
 
         {sidebarMode === 'changes' && (
-          <div className="flex min-h-0 flex-1 flex-col p-2 space-y-2">
-            <div className="flex items-center justify-between text-[11px]">
-              <span className="font-mono text-[var(--nexus-muted)]">
-                {gitStatus.isGitRepo ? `Branch: ${gitStatus.branch}` : 'Not a Git repository'}
-              </span>
-              <button
-                type="button"
-                onClick={refreshGitStatus}
-                className="rounded p-1 hover:bg-[var(--nexus-elevated)]"
-                title="Refresh Git status"
-              >
-                <RefreshCw size={12} />
-              </button>
-            </div>
-            <div className="min-h-0 flex-1 overflow-y-auto space-y-1">
-              {(gitStatus.changes ?? []).length === 0 ? (
-                <p className="text-[11px] text-[var(--nexus-muted)]">No local changes detected.</p>
-              ) : (
-                gitStatus.changes.map((c) => (
-                  <button
-                    key={c.path}
-                    type="button"
-                    onClick={() => openDiff(c.path)}
-                    className="flex w-full items-center justify-between rounded px-2 py-1 text-left text-[11px] hover:bg-[var(--nexus-elevated)]"
-                  >
-                    <span className="truncate font-mono">{c.path}</span>
-                    <span className="ml-2 shrink-0 rounded bg-[var(--nexus-elevated)] px-1 text-[10px] text-[var(--nexus-accent)]">
-                      {c.status}
-                    </span>
-                  </button>
-                ))
-              )}
-            </div>
-          </div>
+          <SourceControlPanel
+            activeWorkspace={activeWorkspace}
+            openTabs={openTabs}
+            onOpenDiff={openDiff}
+            onRestored={loadRoot}
+          />
         )}
       </aside>
 
@@ -633,6 +607,8 @@ export function WorkspacePage() {
             </span>
           </div>
         )}
+
+        <BottomPanel activeWorkspace={activeWorkspace} />
       </div>
 
       {/* Unsaved Changes Modal */}
