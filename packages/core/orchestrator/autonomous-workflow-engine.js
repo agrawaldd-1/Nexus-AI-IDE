@@ -489,7 +489,7 @@ export class AutonomousWorkflowEngine {
       });
     }
 
-    // Re-verify dependency readiness at dispatch time
+    // Re-verify dependency readiness and strict phase ordering at dispatch time
     const byId = new Map((activePlan.tasks ?? []).map((t) => [t.task_id, t]));
     for (const depId of planTask.dependencies ?? []) {
       if (byId.get(depId)?.status !== 'TASK_VERIFIED') {
@@ -497,6 +497,27 @@ export class AutonomousWorkflowEngine {
           `Cannot dispatch "${taskId}": dependency "${depId}" is not TASK_VERIFIED.`,
           { provider: 'orchestrator', code: 'dependency_not_verified' },
         );
+      }
+    }
+
+    const phases = [...(activePlan.phases ?? [])].sort((a, b) => a.ordinal - b.ordinal);
+    const taskPhase = phases.find(
+      (ph) => ph.phase_id === planTask.phase_id || ph.phase_id.endsWith(`:${planTask.phase_id}`),
+    );
+    if (taskPhase) {
+      for (const ph of phases) {
+        if (ph.ordinal < taskPhase.ordinal) {
+          const shortId = ph.phase_id.includes(':r') ? ph.phase_id.split(':').pop() : ph.phase_id;
+          const prevTasks = (activePlan.tasks ?? []).filter(
+            (t) => t.phase_id === shortId || t.phase_id === ph.phase_id,
+          );
+          if (prevTasks.some((t) => t.status !== 'TASK_VERIFIED') || (ph.status !== 'APPROVED' && ph.status !== 'COMPLETED')) {
+            throw new PermissionDeniedError(
+              `Cannot dispatch "${taskId}" in "${taskPhase.title}" before earlier phase "${ph.title}" is verified and approved.`,
+              { provider: 'orchestrator', code: 'phase_gate_approval_required' },
+            );
+          }
+        }
       }
     }
 

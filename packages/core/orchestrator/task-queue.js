@@ -51,21 +51,27 @@ export class TaskQueue {
       )
       .run(new Date().toISOString(), projectId, currentRev);
 
-    // Block enqueueing later phases if an earlier phase is awaiting phase gate approval
+    // Strict phase ordering: only enqueue tasks from the earliest phase that is not APPROVED/COMPLETED.
+    // Even if a later-phase task omitted cross-phase dependencies, it cannot run before earlier phases finish & are approved.
     const phases = [...(active.phases ?? [])].sort((a, b) => a.ordinal - b.ordinal);
-    let blockedAfterOrdinal = Infinity;
-    for (const ph of phases) {
-      if (ph.status === 'AWAITING_PHASE_APPROVAL') {
-        blockedAfterOrdinal = ph.ordinal;
-        break;
-      }
-    }
     const allowedPhaseIds = new Set();
     for (const ph of phases) {
-      if (ph.ordinal <= blockedAfterOrdinal) {
-        const shortId = ph.phase_id.includes(':r') ? ph.phase_id.split(':').pop() : ph.phase_id;
+      const shortId = ph.phase_id.includes(':r') ? ph.phase_id.split(':').pop() : ph.phase_id;
+      const phaseTasks = active.tasks.filter(
+        (t) => t.phase_id === shortId || t.phase_id === ph.phase_id,
+      );
+      const allVerified = phaseTasks.length > 0 && phaseTasks.every((t) => t.status === 'TASK_VERIFIED');
+      const isGateApproved = ph.status === 'APPROVED' || ph.status === 'COMPLETED';
+
+      if (ph.status === 'AWAITING_PHASE_APPROVAL') {
+        // Gate pending: no tasks in this or later phases can be enqueued
+        break;
+      }
+      if (!allVerified || !isGateApproved) {
+        // This is the earliest active phase; only its tasks are eligible
         allowedPhaseIds.add(shortId);
         allowedPhaseIds.add(ph.phase_id);
+        break;
       }
     }
 

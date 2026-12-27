@@ -409,6 +409,24 @@ export const MIGRATIONS = [
       `);
     },
   },
+  {
+    version: 2,
+    name: 'desktop_tasks_executable_state_v2',
+    up(db) {
+      db.exec(`
+        CREATE TABLE IF NOT EXISTS desktop_tasks (
+          task_id TEXT PRIMARY KEY,
+          project_id TEXT NOT NULL,
+          plan_revision INTEGER NOT NULL DEFAULT 1,
+          status TEXT NOT NULL,
+          attempts INTEGER NOT NULL DEFAULT 0,
+          payload_json TEXT NOT NULL,
+          updated_at TEXT NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS idx_desktop_tasks_project ON desktop_tasks(project_id, status);
+      `);
+    },
+  },
 ];
 
 /**

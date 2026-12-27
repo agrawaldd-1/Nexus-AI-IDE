@@ -191,7 +191,30 @@ export class DesktopTaskService {
 
   _persistToSqlite() {
     if (!this.db) return;
+    const now = new Date().toISOString();
     this.db.transaction(() => {
+      const taskStmt = this.db.prepare(
+        `INSERT INTO desktop_tasks (task_id, project_id, plan_revision, status, attempts, payload_json, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?)
+         ON CONFLICT(task_id) DO UPDATE SET
+           plan_revision = excluded.plan_revision,
+           status = excluded.status,
+           attempts = excluded.attempts,
+           payload_json = excluded.payload_json,
+           updated_at = excluded.updated_at`,
+      );
+      for (const t of this.tasks.values()) {
+        taskStmt.run(
+          t.taskId,
+          t.workspaceId,
+          t.planRevision ?? 1,
+          t.status,
+          t.attempts ?? 0,
+          JSON.stringify(t),
+          now,
+        );
+      }
+
       const runStmt = this.db.prepare(
         `INSERT INTO runs (
           run_id, task_id, project_id, workspace_id, workspace_path,
@@ -246,6 +269,20 @@ export class DesktopTaskService {
 
   _loadAndReconcile() {
     if (this.db) {
+      try {
+        const taskRows = this.db.prepare('SELECT payload_json FROM desktop_tasks').all();
+        for (const row of taskRows) {
+          try {
+            const t = JSON.parse(row.payload_json);
+            if (t?.taskId) this.tasks.set(t.taskId, t);
+          } catch {
+            // Skip corrupted row
+          }
+        }
+      } catch {
+        // desktop_tasks table may not exist in older mocked DBs
+      }
+
       const runRows = this.db.prepare('SELECT payload_json FROM runs').all();
       let dirty = false;
       for (const row of runRows) {
@@ -261,6 +298,10 @@ export class DesktopTaskService {
             r.recoveryRequired = true;
             r.error = 'Interrupted by prior application shutdown; inspect workspace before retrying.';
             r.endedAt = new Date().toISOString();
+            const linkedTask = this.tasks.get(r.taskId);
+            if (linkedTask) {
+              linkedTask.status = 'BLOCKED';
+            }
             dirty = true;
           }
           this.runs.set(r.runId, r);

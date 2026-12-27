@@ -297,7 +297,11 @@ export class PlanService {
         .run(now, planRow.project_id, revision);
 
       // Mark obsolete tasks from previous revisions that are not in the new revision without deleting history
-      const newTaskIds = new Set(proposal.tasks.map((t) => t.taskId));
+      const scopeTaskId = (rawId) =>
+        String(rawId).startsWith(`${planRow.project_id}__`)
+          ? String(rawId)
+          : `${planRow.project_id}__${rawId}`;
+      const newTaskIds = new Set(proposal.tasks.map((t) => scopeTaskId(t.taskId)));
       const oldTasks = this.db
         .prepare('SELECT task_id FROM tasks WHERE project_id = ? AND plan_id = ?')
         .all(planRow.project_id, planId);
@@ -322,9 +326,10 @@ export class PlanService {
 
       // Materialize tasks + immutable task_revisions + dependencies + criteria + verification specs
       for (const t of proposal.tasks) {
+        const scopedTaskId = scopeTaskId(t.taskId);
         const existingTask = this.db
           .prepare('SELECT * FROM tasks WHERE task_id = ? AND project_id = ?')
-          .get(t.taskId, planRow.project_id);
+          .get(scopedTaskId, planRow.project_id);
         const taskRev = existingTask ? existingTask.task_revision + 1 : 1;
         // Never inherit TASK_VERIFIED across plan revisions
         const nextStatus = 'READY';
@@ -333,7 +338,7 @@ export class PlanService {
         if (existingTask) {
           this.db
             .prepare('DELETE FROM verification_results WHERE task_id = ?')
-            .run(t.taskId);
+            .run(scopedTaskId);
         }
 
         this.db
@@ -344,7 +349,7 @@ export class PlanService {
              VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
           )
           .run(
-            t.taskId,
+            scopedTaskId,
             planRow.project_id,
             planId,
             revision,
@@ -368,37 +373,37 @@ export class PlanService {
             `INSERT OR REPLACE INTO task_revisions (task_id, task_revision, plan_revision, spec_json, created_at)
              VALUES (?, ?, ?, ?, ?)`,
           )
-          .run(t.taskId, taskRev, revision, JSON.stringify(t), now);
+          .run(scopedTaskId, taskRev, revision, JSON.stringify({ ...t, taskId: scopedTaskId, rawTaskId: t.taskId }), now);
 
-        this.db.prepare('DELETE FROM task_dependencies WHERE task_id = ?').run(t.taskId);
+        this.db.prepare('DELETE FROM task_dependencies WHERE task_id = ?').run(scopedTaskId);
         for (const depId of t.dependencies ?? []) {
           this.db
             .prepare(
               `INSERT OR IGNORE INTO task_dependencies (task_id, depends_on_task_id, project_id)
                VALUES (?, ?, ?)`,
             )
-            .run(t.taskId, depId, planRow.project_id);
+            .run(scopedTaskId, scopeTaskId(depId), planRow.project_id);
         }
 
-        this.db.prepare('DELETE FROM acceptance_criteria WHERE task_id = ?').run(t.taskId);
+        this.db.prepare('DELETE FROM acceptance_criteria WHERE task_id = ?').run(scopedTaskId);
         t.acceptanceCriteria.forEach((desc, idx) => {
           this.db
             .prepare(
               `INSERT INTO acceptance_criteria (criterion_id, task_id, description, satisfied)
                VALUES (?, ?, ?, ?)`,
             )
-            .run(`${t.taskId}:c${idx + 1}`, t.taskId, desc, nextStatus === 'TASK_VERIFIED' ? 1 : 0);
+            .run(`${scopedTaskId}:c${idx + 1}`, scopedTaskId, desc, nextStatus === 'TASK_VERIFIED' ? 1 : 0);
         });
 
-        this.db.prepare('DELETE FROM verification_specs WHERE task_id = ?').run(t.taskId);
+        this.db.prepare('DELETE FROM verification_specs WHERE task_id = ?').run(scopedTaskId);
         t.verification.forEach((v, idx) => {
-          const specId = v.verificationSpecId || `${t.taskId}:v${idx + 1}`;
+          const specId = v.verificationSpecId ? `${scopedTaskId}:${v.verificationSpecId}` : `${scopedTaskId}:v${idx + 1}`;
           this.db
             .prepare(
               `INSERT INTO verification_specs (verification_spec_id, task_id, command_id, target_file, required)
                VALUES (?, ?, ?, ?, ?)`,
             )
-            .run(specId, t.taskId, v.commandId, v.targetFile ?? null, v.required ? 1 : 0);
+            .run(specId, scopedTaskId, v.commandId, v.targetFile ?? null, v.required ? 1 : 0);
         });
       }
     });
