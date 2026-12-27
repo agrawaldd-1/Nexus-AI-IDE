@@ -1,4 +1,6 @@
 import crypto from 'node:crypto';
+import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
 import { ProviderError, UnsupportedCapabilityError } from '../../shared/errors.js';
@@ -13,26 +15,79 @@ import { killProcessTree } from '../../providers/antigravity/process-runner.js';
 import { discoverTrustedNodeRuntime } from './node-runtime.js';
 
 const MAX_EXCERPT_BYTES = 16_384;
-const activeVerificationPids = new Set();
+/** @type {Map<string, Set<number>>} */
+const verificationPidsByRun = new Map();
 
-export function getActiveVerificationPids() {
-  return [...activeVerificationPids];
+export function getActiveVerificationPids(runId) {
+  if (runId) {
+    return [...(verificationPidsByRun.get(runId) ?? [])];
+  }
+  const all = [];
+  for (const set of verificationPidsByRun.values()) {
+    all.push(...set);
+  }
+  return all;
+}
+
+export async function cancelVerificationForRun(runId) {
+  const pids = [...(verificationPidsByRun.get(runId) ?? [])];
+  const results = [];
+  for (const pid of pids) {
+    const res = await killProcessTree(pid);
+    results.push(res);
+    if (res.terminationVerified) {
+      verificationPidsByRun.get(runId)?.delete(pid);
+    }
+  }
+  if ((verificationPidsByRun.get(runId)?.size ?? 0) === 0) {
+    verificationPidsByRun.delete(runId);
+  }
+  return results;
 }
 
 export async function cancelAllVerifications() {
   const results = [];
-  for (const pid of [...activeVerificationPids]) {
-    results.push(await killProcessTree(pid));
-    activeVerificationPids.delete(pid);
+  for (const runId of [...verificationPidsByRun.keys()]) {
+    results.push(...(await cancelVerificationForRun(runId)));
   }
   return results;
+}
+
+/**
+ * Determine whether a workspace is an approved disposable fixture directory.
+ * Because Node.js `--permission` alone does not isolate network sockets or CPU/memory cgroups,
+ * untrusted real user repositories are blocked until an OS/container sandbox is available.
+ */
+export function isDisposableFixtureWorkspace(workspaceRoot) {
+  const resolved = path.resolve(workspaceRoot).toLowerCase();
+  const pocBase = path
+    .join(process.env.LOCALAPPDATA || os.homedir(), 'NexusAIIDE', 'poc-workspaces')
+    .toLowerCase();
+  const tmpBase = path.resolve(os.tmpdir()).toLowerCase();
+
+  if (resolved.startsWith(pocBase + path.sep) || resolved === pocBase) {
+    return true;
+  }
+  if (
+    resolved.startsWith(tmpBase + path.sep) &&
+    path.basename(resolved).startsWith('nexus-')
+  ) {
+    return true;
+  }
+  if (fs.existsSync(path.join(workspaceRoot, '.nexus-disposable-fixture'))) {
+    return true;
+  }
+  return false;
 }
 
 /**
  * Resolve an allowlisted verification command into an explicit executable + isolated argv array.
  * Zero arbitrary shell interpolation is permitted.
  */
-export function resolveApprovedCommand(commandId, { workspaceRoot, targetFile, nodeRuntime }) {
+export function resolveApprovedCommand(
+  commandId,
+  { workspaceRoot, targetFile, nodeRuntime, allowNonDisposableOverride = false },
+) {
   const safeRoot = canonicalizeWorkspaceRoot(workspaceRoot);
   const runtime = nodeRuntime ?? discoverTrustedNodeRuntime();
 
@@ -40,6 +95,13 @@ export function resolveApprovedCommand(commandId, { workspaceRoot, targetFile, n
     throw new ProviderError(
       `Node.js ${runtime.version} lacks --permission isolation. Upgrade Node.js to >= 22.`,
       { provider: 'verification', code: 'verification_isolation_unavailable' },
+    );
+  }
+
+  if (!allowNonDisposableOverride && !isDisposableFixtureWorkspace(safeRoot)) {
+    throw new ProviderError(
+      'Verification blocked: OS/container sandbox is unavailable and Node.js --permission alone is insufficient for real user repositories. Use an approved disposable fixture workspace.',
+      { provider: 'verification', code: 'verification_isolation_insufficient' },
     );
   }
 
@@ -126,7 +188,7 @@ function buildMinimalIsolatedEnv(exePath) {
 
 /**
  * Execute an approved deterministic verification command in an isolated Node.js --permission boundary
- * (`shell: false`, stripped env, process-tree tracked) and return a validated, redacted VerificationResult.
+ * (`shell: false`, stripped env, per-run process-tree tracked) and return a validated, redacted VerificationResult.
  */
 export async function runApprovedVerification({
   commandId,
@@ -136,8 +198,13 @@ export async function runApprovedVerification({
   runId = 'poc-run',
   timeoutMs = 60_000,
   abortSignal,
+  allowNonDisposableOverride = false,
 }) {
-  const cmd = resolveApprovedCommand(commandId, { workspaceRoot, targetFile });
+  const cmd = resolveApprovedCommand(commandId, {
+    workspaceRoot,
+    targetFile,
+    allowNonDisposableOverride,
+  });
   const startedAt = Date.now();
 
   const outcome = await new Promise((resolve) => {
@@ -157,7 +224,10 @@ export async function runApprovedVerification({
     });
 
     if (child.pid) {
-      activeVerificationPids.add(child.pid);
+      if (!verificationPidsByRun.has(runId)) {
+        verificationPidsByRun.set(runId, new Set());
+      }
+      verificationPidsByRun.get(runId).add(child.pid);
     }
 
     const terminateTree = async (reasonFlag) => {
@@ -167,7 +237,12 @@ export async function runApprovedVerification({
       if (child.pid) {
         const res = await killProcessTree(child.pid);
         terminationVerified = res.terminationVerified;
-        activeVerificationPids.delete(child.pid);
+        if (res.terminationVerified) {
+          verificationPidsByRun.get(runId)?.delete(child.pid);
+          if ((verificationPidsByRun.get(runId)?.size ?? 0) === 0) {
+            verificationPidsByRun.delete(runId);
+          }
+        }
       }
       if (!settled) {
         settled = true;
@@ -210,7 +285,7 @@ export async function runApprovedVerification({
       }
     });
     child.on('error', (err) => {
-      if (child.pid) activeVerificationPids.delete(child.pid);
+      if (child.pid) verificationPidsByRun.get(runId)?.delete(child.pid);
       if (!settled) {
         settled = true;
         clearTimeout(timer);
@@ -226,7 +301,10 @@ export async function runApprovedVerification({
       }
     });
     child.on('close', (code) => {
-      if (child.pid) activeVerificationPids.delete(child.pid);
+      if (child.pid) verificationPidsByRun.get(runId)?.delete(child.pid);
+      if ((verificationPidsByRun.get(runId)?.size ?? 0) === 0) {
+        verificationPidsByRun.delete(runId);
+      }
       if (!settled) {
         settled = true;
         clearTimeout(timer);
@@ -243,7 +321,7 @@ export async function runApprovedVerification({
     });
   });
 
-  if (outcome.canceled && !outcome.terminationVerified) {
+  if ((outcome.canceled || outcome.timedOut) && !outcome.terminationVerified) {
     throw new ProviderError(
       'Verification process-tree termination could not be verified. Run marked blocked.',
       { provider: 'verification', code: 'termination_unverified' },

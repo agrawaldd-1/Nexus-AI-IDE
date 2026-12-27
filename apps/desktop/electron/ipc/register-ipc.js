@@ -448,9 +448,48 @@ export function registerIpcHandlers({
   ipcMain.handle('nexus:approval-resolve', async (event, rawInput) => {
     verify(event);
     const { approvalId, decision } = ResolveApprovalSchema.parse(rawInput);
+    let ownerConfirmed = false;
+    let confirmationMethod = 'none';
+
+    if (decision === 'approve') {
+      const pending = backend.services.approvalService.getApproval(approvalId);
+      if (!pending) {
+        throw new Error(`Approval "${approvalId}" not found.`);
+      }
+      const win = getWindow?.();
+      const res = await dialog.showMessageBox(win ?? undefined, {
+        type: 'question',
+        buttons: ['Deny', 'Approve'],
+        defaultId: 0,
+        cancelId: 0,
+        noLink: true,
+        title: 'Nexus AI IDE — Owner Authorization Required',
+        message: `Approve ${pending.action}?`,
+        detail: [
+          `Operation: ${pending.commandOrOperation}`,
+          `Task: ${pending.taskId} (rev ${pending.planRevision})`,
+          `Run: ${pending.runId ?? 'initial dispatch'}`,
+          `Paths: ${(pending.affectedPaths || []).join(', ') || '.'}`,
+          `Digest: ${pending.actionDigest.slice(0, 16)}...`,
+        ].join('\n'),
+      });
+      if (res.response !== 1) {
+        return backend.services.approvalService.resolveApproval(approvalId, {
+          decision: 'deny',
+          privilegedCaller: true,
+          ownerConfirmed: false,
+          confirmationMethod: 'native_dialog_denied',
+        });
+      }
+      ownerConfirmed = true;
+      confirmationMethod = 'native_dialog';
+    }
+
     return backend.services.approvalService.resolveApproval(approvalId, {
       decision,
       privilegedCaller: true,
+      ownerConfirmed,
+      confirmationMethod,
     });
   });
 

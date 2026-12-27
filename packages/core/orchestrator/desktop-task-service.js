@@ -20,11 +20,39 @@ import {
   createSafeLocalCheckpoint,
 } from '../verification/evidence-collector.js';
 import {
-  cancelAllVerifications,
+  cancelVerificationForRun,
+  getActiveVerificationPids,
   runApprovedVerification,
 } from '../verification/command-registry.js';
 import { extractJsonObject } from './supervisor-protocol.js';
 import { RunJournal } from './run-journal.js';
+
+export const ALLOWED_RUN_TRANSITIONS = Object.freeze({
+  IMPLEMENTING: new Set(['AWAITING_VERIFICATION_APPROVAL', 'CANCELING', 'CANCELED', 'BLOCKED', 'FAILED']),
+  AWAITING_VERIFICATION_APPROVAL: new Set(['VERIFYING', 'CANCELING', 'CANCELED', 'BLOCKED']),
+  VERIFYING: new Set(['AWAITING_REVIEW', 'CANCELING', 'CANCELED', 'BLOCKED', 'FAILED']),
+  AWAITING_REVIEW: new Set(['REVIEWING', 'CANCELING', 'CANCELED', 'BLOCKED']),
+  REVIEWING: new Set(['TASK_VERIFIED', 'CORRECTION_REQUIRED', 'CANCELING', 'CANCELED', 'BLOCKED', 'FAILED']),
+  CORRECTION_REQUIRED: new Set(['IMPLEMENTING', 'CANCELING', 'CANCELED', 'BLOCKED']),
+  CANCELING: new Set(['CANCELED', 'BLOCKED']),
+  TASK_VERIFIED: new Set([]),
+  CANCELED: new Set([]),
+  BLOCKED: new Set([]),
+  FAILED: new Set([]),
+});
+
+function computeEvidenceDigest(evidence) {
+  const canonical = {
+    gitStatus: evidence?.gitStatus ?? '',
+    gitDiff: evidence?.gitDiff ?? '',
+    actualChangedFiles: [...(evidence?.actualChangedFiles ?? [])].sort(),
+    fileSnippets: (evidence?.fileSnippets ?? []).map((s) => ({
+      path: s.path,
+      content: s.content,
+    })),
+  };
+  return crypto.createHash('sha256').update(JSON.stringify(canonical)).digest('hex');
+}
 
 function buildDeveloperPrompt(task, correction) {
   const base = [
@@ -132,6 +160,8 @@ export class DesktopTaskService {
     this.activeWorkspaceRuns = new Map();
     /** @type {Map<string, AbortController>} */
     this.activeControllers = new Map();
+    /** @type {Set<string>} */
+    this.inFlightRunOps = new Set();
 
     this._loadAndReconcile();
   }
@@ -178,6 +208,28 @@ export class DesktopTaskService {
 
   _emit(type, payload) {
     this.eventHub?.publish(type, payload);
+  }
+
+  _transitionRun(runRecord, nextStatus) {
+    const allowed = ALLOWED_RUN_TRANSITIONS[runRecord.status];
+    if (!allowed || !allowed.has(nextStatus)) {
+      const err = new PermissionDeniedError(
+        `Invalid run state transition: "${runRecord.status}" -> "${nextStatus}".`,
+        { provider: 'orchestrator', code: 'invalid_state_transition' },
+      );
+      err.status = 409;
+      throw err;
+    }
+    runRecord.status = nextStatus;
+  }
+
+  _isCanceledOrStopped(runRecord, abortController) {
+    return (
+      abortController?.signal?.aborted ||
+      runRecord.status === 'CANCELED' ||
+      runRecord.status === 'CANCELING' ||
+      runRecord.status === 'BLOCKED'
+    );
   }
 
   _assertWorkspace(workspaceId) {
@@ -234,6 +286,7 @@ export class DesktopTaskService {
       workspacePath: resolvedRoot,
       relevantContext: redactSensitiveText(String(relevantContext || '')).slice(0, 8000),
       status: 'PROPOSED',
+      attempts: 0,
       createdAt: new Date().toISOString(),
       latestRunId: null,
     };
@@ -248,6 +301,7 @@ export class DesktopTaskService {
       action: 'developer_task_dispatch',
       affectedPaths: taskSpec.allowedPaths,
       commandOrOperation: `Antigravity: ${taskSpec.title}`,
+      commandArgs: ['antigravity', taskSpec.taskId, `attempt:1`],
       reason: `Dispatch bounded implementation task "${taskSpec.title}" to Antigravity.`,
       risk: 'medium',
     });
@@ -316,32 +370,49 @@ export class DesktopTaskService {
     }
     this._assertWorkspace(workspaceId);
 
+    if (task.status !== 'PROPOSED' && task.status !== 'CORRECTION_REQUIRED') {
+      const err = new PermissionDeniedError(
+        `Task "${taskId}" cannot be started from state "${task.status}".`,
+        { provider: 'orchestrator', code: 'invalid_state_transition' },
+      );
+      err.status = 409;
+      throw err;
+    }
+
+    if ((task.attempts ?? 0) >= (task.maxCorrections ?? 3) + 1) {
+      const err = new PermissionDeniedError(
+        `Correction limit (${task.maxCorrections}) exhausted for task "${taskId}".`,
+        { provider: 'orchestrator', code: 'correction_limit_exhausted' },
+      );
+      err.status = 409;
+      throw err;
+    }
+
     if (this.activeWorkspaceRuns.has(workspaceId)) {
       const err = new PermissionDeniedError(
-        'Another developer run is already active in this workspace (single-writer lock).',
+        'Another developer run is already active or has unverified process termination in this workspace (single-writer lock).',
         { provider: 'task', code: 'single_writer_conflict' },
       );
       err.status = 409;
       throw err;
     }
 
-    if (
-      task.status === 'IMPLEMENTING' ||
-      task.status === 'VERIFYING' ||
-      task.status === 'REVIEWING'
-    ) {
-      const err = new Error('Task is already in progress.');
-      err.status = 409;
-      err.code = 'duplicate_run_start';
-      throw err;
-    }
+    const nextAttempt = (task.attempts ?? 0) + 1;
+    const expectedRunIdForApproval = task.status === 'CORRECTION_REQUIRED' ? task.latestRunId : null;
 
-    // Consume the one-time developer_task_dispatch approval
+    // Consume the one-time, digest-verified developer_task_dispatch approval
     this.approvalService.consumeApproval(approvalId, {
       expectedTaskId: task.taskId,
+      expectedRunId: expectedRunIdForApproval,
       expectedPlanRevision: task.planRevision,
       expectedWorkspaceId: task.workspaceId,
       expectedAction: 'developer_task_dispatch',
+      expectedCommandOrOperation:
+        task.status === 'CORRECTION_REQUIRED'
+          ? `Correction attempt ${nextAttempt}: ${task.title}`
+          : `Antigravity: ${task.title}`,
+      expectedCommandArgs: ['antigravity', task.taskId, `attempt:${nextAttempt}`],
+      expectedAffectedPaths: task.allowedPaths,
     });
 
     const devAdapter = this.providerManager.getAdapter('antigravity');
@@ -353,8 +424,7 @@ export class DesktopTaskService {
     }
 
     const runId = `run-${crypto.randomUUID().slice(0, 8)}`;
-    const attempt = (task.attempts ?? 0) + 1;
-    task.attempts = attempt;
+    task.attempts = nextAttempt;
     task.status = 'IMPLEMENTING';
     task.latestRunId = runId;
 
@@ -365,18 +435,21 @@ export class DesktopTaskService {
       workspacePath: task.workspacePath,
       supervisorId,
       developerId: 'antigravity',
-      attempt,
+      attempt: nextAttempt,
       status: 'IMPLEMENTING',
       startedAt: new Date().toISOString(),
       endedAt: null,
       events: [],
       agentResult: null,
       evidence: null,
+      evidenceDigest: null,
+      verifiedEvidenceDigest: null,
       verificationResults: [],
       reviewResult: null,
       verificationApprovalId: null,
       error: null,
       recoveryRequired: false,
+      terminationVerified: null,
     };
 
     const journal = new RunJournal(path.join(this.runsDir, `${runId}.jsonl`));
@@ -401,7 +474,7 @@ export class DesktopTaskService {
     this.activeControllers.set(runId, abortController);
     this._persist();
 
-    recordEvent('TASK_QUEUED', { attempt, title: task.title });
+    recordEvent('TASK_QUEUED', { attempt: nextAttempt, title: task.title });
     recordEvent('DEVELOPER_STARTED', { provider: 'antigravity', workspacePath: task.workspacePath });
 
     // Execute Antigravity asynchronously so HTTP/IPC returns 202 immediately
@@ -418,6 +491,7 @@ export class DesktopTaskService {
             input: [{ role: 'user', content: prompt }],
           },
           (evt) => {
+            if (this._isCanceledOrStopped(runRecord, abortController)) return;
             if (evt.type === 'message_delta' && evt.payload?.delta) {
               recordEvent('PROVIDER_TEXT_DELTA', { delta: redactSensitiveText(evt.payload.delta) });
             } else if (evt.type === 'tool_started' || evt.type === 'tool_completed') {
@@ -435,12 +509,15 @@ export class DesktopTaskService {
           abortController.signal,
         );
 
-        if (abortController.signal.aborted || turn.status === 'canceled') {
-          runRecord.status = 'CANCELED';
-          runRecord.endedAt = new Date().toISOString();
-          task.status = 'CANCELED';
-          this._persist();
-          recordEvent('CANCELLATION_VERIFIED', { reason: 'User canceled run' });
+        // Guard against delayed async provider resolution overwriting CANCELED/CANCELING/BLOCKED
+        if (this._isCanceledOrStopped(runRecord, abortController) || turn.status === 'canceled') {
+          if (runRecord.status === 'IMPLEMENTING') {
+            this._transitionRun(runRecord, 'CANCELED');
+            runRecord.endedAt = new Date().toISOString();
+            task.status = 'CANCELED';
+            this._persist();
+            recordEvent('CANCELLATION_VERIFIED', { reason: 'Run canceled' });
+          }
           return;
         }
 
@@ -476,13 +553,14 @@ export class DesktopTaskService {
           taskSpec: task,
         });
         runRecord.evidence = evidence;
+        runRecord.evidenceDigest = computeEvidenceDigest(evidence);
         recordEvent('FILE_CHANGE_OBSERVED', {
           changedFiles: evidence.actualChangedFiles,
           outOfScopeChangedFiles: evidence.outOfScopeChangedFiles,
         });
 
         if (evidence.outOfScopeChangedFiles?.length > 0) {
-          runRecord.status = 'BLOCKED';
+          this._transitionRun(runRecord, 'BLOCKED');
           runRecord.error = `Out-of-scope file changes detected: ${evidence.outOfScopeChangedFiles.join(', ')}`;
           runRecord.endedAt = new Date().toISOString();
           task.status = 'BLOCKED';
@@ -491,9 +569,10 @@ export class DesktopTaskService {
           return;
         }
 
-        // Set status before requesting approval so SSE refresh sees AWAITING_VERIFICATION_APPROVAL
+        // Transition BEFORE publishing APPROVAL_REQUIRED so SSE subscribers see AWAITING_VERIFICATION_APPROVAL
         const verifyCmd = task.verification?.[0]?.commandId ?? 'node-test';
-        runRecord.status = 'AWAITING_VERIFICATION_APPROVAL';
+        const verifyArgs = (task.verification ?? []).map((v) => v.commandId);
+        this._transitionRun(runRecord, 'AWAITING_VERIFICATION_APPROVAL');
         task.status = 'AWAITING_VERIFICATION_APPROVAL';
         this._persist();
 
@@ -507,6 +586,7 @@ export class DesktopTaskService {
           action: 'verification_command_execution',
           affectedPaths: evidence.actualChangedFiles,
           commandOrOperation: verifyCmd,
+          commandArgs: verifyArgs,
           reason: `Run isolated verification "${verifyCmd}" on workspace changes.`,
           risk: 'medium',
         });
@@ -514,8 +594,11 @@ export class DesktopTaskService {
         runRecord.verificationApprovalId = verifyApproval.approvalId;
         this._persist();
       } catch (err) {
+        if (this._isCanceledOrStopped(runRecord, abortController)) return;
         const safeErr = redactSensitiveText(err?.message ?? 'Developer run failed.');
-        runRecord.status = err?.code === 'soft_denied' ? 'BLOCKED' : 'FAILED';
+        if (ALLOWED_RUN_TRANSITIONS[runRecord.status]?.has(err?.code === 'soft_denied' ? 'BLOCKED' : 'FAILED')) {
+          this._transitionRun(runRecord, err?.code === 'soft_denied' ? 'BLOCKED' : 'FAILED');
+        }
         runRecord.error = safeErr;
         runRecord.endedAt = new Date().toISOString();
         task.status = runRecord.status;
@@ -525,7 +608,14 @@ export class DesktopTaskService {
           code: err?.code ?? 'run_failed',
         });
       } finally {
-        this.activeWorkspaceRuns.delete(workspaceId);
+        // Release workspace lock ONLY if run is NOT mid-cancel and termination was NOT unverified
+        if (
+          runRecord.status !== 'CANCELING' &&
+          runRecord.terminationVerified !== false &&
+          this.activeWorkspaceRuns.get(workspaceId) === runId
+        ) {
+          this.activeWorkspaceRuns.delete(workspaceId);
+        }
         this.activeControllers.delete(runId);
       }
     })();
@@ -540,17 +630,46 @@ export class DesktopTaskService {
       err.status = 404;
       throw err;
     }
+    if (this.inFlightRunOps.has(runId)) {
+      const err = new PermissionDeniedError('Another operation is already in progress for this run.', {
+        provider: 'orchestrator',
+        code: 'operation_in_progress',
+      });
+      err.status = 409;
+      throw err;
+    }
+    if (runRecord.status !== 'AWAITING_VERIFICATION_APPROVAL') {
+      const err = new PermissionDeniedError(
+        `Cannot execute verification in run state "${runRecord.status}".`,
+        { provider: 'orchestrator', code: 'invalid_state_transition' },
+      );
+      err.status = 409;
+      throw err;
+    }
+
     const task = this.tasks.get(runRecord.taskId);
     this._assertWorkspace(runRecord.workspaceId);
 
+    const evidenceNow = collectWorkspaceEvidence({
+      workspaceRoot: task.workspacePath,
+      taskSpec: task,
+    });
+    const verifyCmd = task.verification?.[0]?.commandId ?? 'node-test';
+    const verifyArgs = (task.verification ?? []).map((v) => v.commandId);
+
     this.approvalService.consumeApproval(approvalId, {
       expectedTaskId: task.taskId,
+      expectedRunId: runId,
       expectedPlanRevision: task.planRevision,
       expectedWorkspaceId: task.workspaceId,
       expectedAction: 'verification_command_execution',
+      expectedCommandOrOperation: verifyCmd,
+      expectedCommandArgs: verifyArgs,
+      expectedAffectedPaths: runRecord.evidence?.actualChangedFiles ?? evidenceNow.actualChangedFiles,
     });
 
-    runRecord.status = 'VERIFYING';
+    this.inFlightRunOps.add(runId);
+    this._transitionRun(runRecord, 'VERIFYING');
     task.status = 'VERIFYING';
     this._persist();
     this._emit('VERIFICATION_STARTED', { taskId: task.taskId, runId });
@@ -561,6 +680,7 @@ export class DesktopTaskService {
 
     try {
       for (const spec of task.verification ?? []) {
+        if (this._isCanceledOrStopped(runRecord, abortController)) break;
         const res = await runApprovedVerification({
           commandId: spec.commandId,
           targetFile: spec.targetFile,
@@ -571,8 +691,22 @@ export class DesktopTaskService {
         });
         results.push(res);
       }
+
+      if (this._isCanceledOrStopped(runRecord, abortController)) {
+        return structuredClone(runRecord);
+      }
+
+      // Bind verification results to the exact workspace evidence snapshot
+      const postVerifyEvidence = collectWorkspaceEvidence({
+        workspaceRoot: task.workspacePath,
+        taskSpec: task,
+        verificationResults: results,
+      });
+      runRecord.evidence = postVerifyEvidence;
+      runRecord.verifiedEvidenceDigest = computeEvidenceDigest(postVerifyEvidence);
       runRecord.verificationResults = results;
-      runRecord.status = 'AWAITING_REVIEW';
+
+      this._transitionRun(runRecord, 'AWAITING_REVIEW');
       task.status = 'AWAITING_REVIEW';
       this._persist();
 
@@ -585,14 +719,27 @@ export class DesktopTaskService {
 
       return structuredClone(runRecord);
     } catch (err) {
-      runRecord.status = err?.code === 'termination_unverified' ? 'BLOCKED' : 'FAILED';
+      if (this._isCanceledOrStopped(runRecord, abortController)) {
+        return structuredClone(runRecord);
+      }
+      const next = err?.code === 'termination_unverified' || err?.code === 'verification_isolation_insufficient'
+        ? 'BLOCKED'
+        : 'FAILED';
+      if (ALLOWED_RUN_TRANSITIONS[runRecord.status]?.has(next)) {
+        this._transitionRun(runRecord, next);
+      }
       runRecord.error = redactSensitiveText(err?.message ?? 'Verification failed.');
       runRecord.endedAt = new Date().toISOString();
       task.status = runRecord.status;
       this._persist();
-      this._emit('RUN_FAILED', { taskId: task.taskId, runId, error: runRecord.error });
+      this._emit(next === 'BLOCKED' ? 'RUN_BLOCKED' : 'RUN_FAILED', {
+        taskId: task.taskId,
+        runId,
+        error: runRecord.error,
+      });
       throw err;
     } finally {
+      this.inFlightRunOps.delete(runId);
       this.activeControllers.delete(runId);
     }
   }
@@ -604,6 +751,23 @@ export class DesktopTaskService {
       err.status = 404;
       throw err;
     }
+    if (this.inFlightRunOps.has(runId)) {
+      const err = new PermissionDeniedError('Another operation is already in progress for this run.', {
+        provider: 'orchestrator',
+        code: 'operation_in_progress',
+      });
+      err.status = 409;
+      throw err;
+    }
+    if (runRecord.status !== 'AWAITING_REVIEW') {
+      const err = new PermissionDeniedError(
+        `Cannot run Supervisor review in run state "${runRecord.status}".`,
+        { provider: 'orchestrator', code: 'invalid_state_transition' },
+      );
+      err.status = 409;
+      throw err;
+    }
+
     const task = this.tasks.get(runRecord.taskId);
     const supAdapter = this.providerManager.getAdapter(runRecord.supervisorId || 'chatgpt');
     if (!supAdapter) {
@@ -613,7 +777,8 @@ export class DesktopTaskService {
       });
     }
 
-    runRecord.status = 'REVIEWING';
+    this.inFlightRunOps.add(runId);
+    this._transitionRun(runRecord, 'REVIEWING');
     task.status = 'REVIEWING';
     this._persist();
     this._emit('SUPERVISOR_REVIEW_STARTED', {
@@ -622,126 +787,176 @@ export class DesktopTaskService {
       supervisor: runRecord.supervisorId,
     });
 
-    // Refresh local evidence right before review
-    const evidence = collectWorkspaceEvidence({
-      workspaceRoot: task.workspacePath,
-      taskSpec: task,
-      verificationResults: runRecord.verificationResults ?? [],
-    });
-    runRecord.evidence = evidence;
+    const abortController = new AbortController();
+    this.activeControllers.set(runId, abortController);
 
-    const requiredFailed = (runRecord.verificationResults ?? []).some((v) => !v.passed);
-    const reviewPrompt = [
-      'Review the following task implementation strictly from the independent local evidence.',
-      'Return ONLY valid JSON matching ReviewResultSchema: { schemaVersion: 1, taskId, runId, attempt, reviewerProvider, verdict ("PASS"|"CHANGES_REQUIRED"|"BLOCKED"), summary, findings: [{ severity ("error"|"warning"|"suggestion"), criterion, path, evidence, suggestedFix }], missingEvidence: [], correctionPrompt: null|string, nextAction ("advance"|"correct"|"block"), reviewedAt }.',
-      `Task: ${JSON.stringify({ taskId: task.taskId, title: task.title, objective: task.objective, acceptanceCriteria: task.acceptanceCriteria })}`,
-      `Changed Files: ${JSON.stringify(evidence.actualChangedFiles)}`,
-      `Git Diff:\n${(evidence.gitDiff || '').slice(0, 8000)}`,
-      `File Snippets:\n${JSON.stringify(evidence.fileSnippets || [], null, 2).slice(0, 8000)}`,
-      `Verification Results: ${JSON.stringify(runRecord.verificationResults)}`,
-    ].join('\n\n');
+    try {
+      // Refresh local evidence and check whether files changed since verification (stale verification check)
+      const evidence = collectWorkspaceEvidence({
+        workspaceRoot: task.workspacePath,
+        taskSpec: task,
+        verificationResults: runRecord.verificationResults ?? [],
+      });
+      const currentDigest = computeEvidenceDigest(evidence);
+      const verificationStale =
+        !runRecord.verifiedEvidenceDigest || currentDigest !== runRecord.verifiedEvidenceDigest;
+      runRecord.evidence = evidence;
 
-    const turn = await supAdapter.sendTurn({
-      projectId: task.workspaceId,
-      taskId: task.taskId,
-      runId,
-      instructions:
-        'You are the Supervisor reviewer. Output only valid JSON for ReviewResult. Never issue PASS if tests failed.',
-      prompt: reviewPrompt,
-      input: [{ role: 'user', content: reviewPrompt }],
-    });
+      const requiredSpecs = (task.verification ?? []).filter((v) => v.required !== false);
+      const executedByCmd = new Map(
+        (runRecord.verificationResults ?? []).map((v) => [v.commandId, v]),
+      );
+      const missingOrFailedRequired =
+        requiredSpecs.length === 0 ||
+        requiredSpecs.some((spec) => {
+          const res = executedByCmd.get(spec.commandId);
+          return !res || !res.passed || res.exitCode !== 0 || res.timedOut;
+        });
 
-    let review = parseSupervisorReview(turn.text, {
-      taskId: task.taskId,
-      runId,
-      attempt: runRecord.attempt,
-      reviewerProvider: runRecord.supervisorId || 'chatgpt',
-    });
+      const reviewPrompt = [
+        'Review the following task implementation strictly from the independent local evidence.',
+        'Return ONLY valid JSON matching ReviewResultSchema: { schemaVersion: 1, taskId, runId, attempt, reviewerProvider, verdict ("PASS"|"CHANGES_REQUIRED"|"BLOCKED"), summary, findings: [{ severity ("error"|"warning"|"suggestion"), criterion, path, evidence, suggestedFix }], missingEvidence: [], correctionPrompt: null|string, nextAction ("advance"|"correct"|"block"), reviewedAt }.',
+        `Task: ${JSON.stringify({ taskId: task.taskId, title: task.title, objective: task.objective, acceptanceCriteria: task.acceptanceCriteria })}`,
+        `Changed Files: ${JSON.stringify(evidence.actualChangedFiles)}`,
+        `Git Diff:\n${(evidence.gitDiff || '').slice(0, 8000)}`,
+        `File Snippets:\n${JSON.stringify(evidence.fileSnippets || [], null, 2).slice(0, 8000)}`,
+        `Verification Results: ${JSON.stringify(runRecord.verificationResults)}`,
+      ].join('\n\n');
 
-    // Authoritative deterministic gate: Supervisor PASS cannot override failed tests or out-of-scope edits!
-    if (review.verdict === 'PASS' && (requiredFailed || evidence.outOfScopeChangedFiles?.length > 0)) {
-      review = {
-        ...review,
-        verdict: 'CHANGES_REQUIRED',
-        findings: [
-          ...review.findings,
-          {
-            severity: 'error',
-            criterion: 'Deterministic verification gate',
-            path: evidence.actualChangedFiles[0] ?? '.',
-            evidence: requiredFailed
-              ? 'Required deterministic verification command failed.'
-              : 'Out-of-scope files modified.',
-            suggestedFix: 'Fix failing tests/implementation within allowedPaths.',
-          },
-        ],
-        correctionPrompt: 'Fix failing tests/implementation within allowedPaths.',
-        nextAction: 'correct',
+      const turn = await supAdapter.sendTurn(
+        {
+          projectId: task.workspaceId,
+          taskId: task.taskId,
+          runId,
+          instructions:
+            'You are the Supervisor reviewer. Output only valid JSON for ReviewResult. Never issue PASS if tests failed.',
+          prompt: reviewPrompt,
+          input: [{ role: 'user', content: reviewPrompt }],
+        },
+        undefined,
+        abortController.signal,
+      );
+
+      if (this._isCanceledOrStopped(runRecord, abortController)) {
+        return { run: structuredClone(runRecord), correctionApproval: null };
+      }
+
+      let review = parseSupervisorReview(turn.text, {
+        taskId: task.taskId,
+        runId,
+        attempt: runRecord.attempt,
+        reviewerProvider: runRecord.supervisorId || 'chatgpt',
+      });
+
+      // Authoritative deterministic gate: never allow PASS if verification is missing, failed, stale, or out-of-scope!
+      if (
+        review.verdict === 'PASS' &&
+        (missingOrFailedRequired || verificationStale || evidence.outOfScopeChangedFiles?.length > 0)
+      ) {
+        review = {
+          ...review,
+          verdict: verificationStale ? 'BLOCKED' : 'CHANGES_REQUIRED',
+          findings: [
+            ...review.findings,
+            {
+              severity: 'error',
+              criterion: 'Deterministic verification gate',
+              path: evidence.actualChangedFiles[0] ?? '.',
+              evidence: verificationStale
+                ? 'Workspace files changed after verification (stale verification evidence).'
+                : missingOrFailedRequired
+                  ? 'Required deterministic verification command was missing or failed.'
+                  : 'Out-of-scope files modified.',
+              suggestedFix: verificationStale
+                ? 'Re-run isolated verification on the current workspace state.'
+                : 'Fix failing tests/implementation within allowedPaths.',
+            },
+          ],
+          correctionPrompt: verificationStale
+            ? null
+            : 'Fix failing tests/implementation within allowedPaths.',
+          nextAction: verificationStale ? 'block' : 'correct',
+        };
+      }
+
+      runRecord.reviewResult = review;
+      this._emit('SUPERVISOR_REVIEW_COMPLETED', {
+        taskId: task.taskId,
+        runId,
+        verdict: review.verdict,
+        findingsCount: review.findings.length,
+      });
+
+      if (review.verdict === 'PASS') {
+        // Double-check completion gate before TASK_VERIFIED
+        if (missingOrFailedRequired || verificationStale) {
+          this._transitionRun(runRecord, 'BLOCKED');
+          runRecord.error = 'Missing or stale verification blocks TASK_VERIFIED.';
+          runRecord.endedAt = new Date().toISOString();
+          task.status = 'BLOCKED';
+          this._persist();
+          this._emit('RUN_BLOCKED', { taskId: task.taskId, runId, error: runRecord.error });
+          return { run: structuredClone(runRecord), correctionApproval: null };
+        }
+        this._transitionRun(runRecord, 'TASK_VERIFIED');
+        runRecord.endedAt = new Date().toISOString();
+        task.status = 'TASK_VERIFIED';
+        this._persist();
+        this._emit('TASK_VERIFIED', { taskId: task.taskId, runId });
+        this._emit('PROJECT_RUN_COMPLETED', { taskId: task.taskId, runId });
+        return { run: structuredClone(runRecord), correctionApproval: null };
+      }
+
+      if (review.verdict === 'BLOCKED' || task.attempts >= task.maxCorrections + 1) {
+        this._transitionRun(runRecord, 'BLOCKED');
+        runRecord.error =
+          review.verdict === 'BLOCKED'
+            ? 'Supervisor returned BLOCKED or verification evidence is stale.'
+            : `Correction limit (${task.maxCorrections}) exhausted.`;
+        runRecord.endedAt = new Date().toISOString();
+        task.status = 'BLOCKED';
+        this._persist();
+        this._emit('RUN_BLOCKED', { taskId: task.taskId, runId, error: runRecord.error });
+        return { run: structuredClone(runRecord), correctionApproval: null };
+      }
+
+      // Bounded correction requested -> bound approval to taskId + runId + nextAttempt + allowedPaths
+      task.lastCorrection = {
+        findings: review.findings,
+        nextAction: review.nextAction,
       };
-    }
+      const nextAttempt = task.attempts + 1;
+      const correctionApproval = this.approvalService.requestApproval({
+        taskId: task.taskId,
+        runId,
+        planRevision: task.planRevision,
+        requestingAgent: runRecord.supervisorId,
+        workspaceId: task.workspaceId,
+        workspacePath: task.workspacePath,
+        action: 'developer_task_dispatch',
+        affectedPaths: task.allowedPaths,
+        commandOrOperation: `Correction attempt ${nextAttempt}: ${task.title}`,
+        commandArgs: ['antigravity', task.taskId, `attempt:${nextAttempt}`],
+        reason: review.correctionPrompt || review.nextAction || 'Apply Supervisor-requested bounded correction.',
+        risk: 'medium',
+      });
 
-    runRecord.reviewResult = review;
-    this._emit('SUPERVISOR_REVIEW_COMPLETED', {
-      taskId: task.taskId,
-      runId,
-      verdict: review.verdict,
-      findingsCount: review.findings.length,
-    });
-
-    if (review.verdict === 'PASS') {
-      runRecord.status = 'TASK_VERIFIED';
-      runRecord.endedAt = new Date().toISOString();
-      task.status = 'TASK_VERIFIED';
+      task.dispatchApprovalId = correctionApproval.approvalId;
+      this._transitionRun(runRecord, 'CORRECTION_REQUIRED');
+      task.status = 'CORRECTION_REQUIRED';
       this._persist();
-      this._emit('TASK_VERIFIED', { taskId: task.taskId, runId });
-      this._emit('PROJECT_RUN_COMPLETED', { taskId: task.taskId, runId });
-      return { run: structuredClone(runRecord), correctionApproval: null };
+      this._emit('CORRECTION_REQUESTED', {
+        taskId: task.taskId,
+        runId,
+        approvalId: correctionApproval.approvalId,
+        nextAction: review.nextAction,
+      });
+
+      return { run: structuredClone(runRecord), correctionApproval };
+    } finally {
+      this.inFlightRunOps.delete(runId);
+      this.activeControllers.delete(runId);
     }
-
-    if (review.verdict === 'BLOCKED' || task.attempts >= task.maxCorrections + 1) {
-      runRecord.status = 'BLOCKED';
-      runRecord.error =
-        review.verdict === 'BLOCKED'
-          ? 'Supervisor returned BLOCKED.'
-          : `Correction limit (${task.maxCorrections}) exhausted.`;
-      runRecord.endedAt = new Date().toISOString();
-      task.status = 'BLOCKED';
-      this._persist();
-      this._emit('RUN_BLOCKED', { taskId: task.taskId, runId, error: runRecord.error });
-      return { run: structuredClone(runRecord), correctionApproval: null };
-    }
-
-    // Bounded correction requested -> requires fresh explicit approval!
-    task.lastCorrection = {
-      findings: review.findings,
-      nextAction: review.nextAction,
-    };
-    const correctionApproval = this.approvalService.requestApproval({
-      taskId: task.taskId,
-      runId,
-      planRevision: task.planRevision,
-      requestingAgent: runRecord.supervisorId,
-      workspaceId: task.workspaceId,
-      workspacePath: task.workspacePath,
-      action: 'developer_task_dispatch',
-      affectedPaths: task.allowedPaths,
-      commandOrOperation: `Correction attempt ${task.attempts + 1}: ${task.title}`,
-      reason: review.nextAction || 'Apply Supervisor-requested bounded correction.',
-      risk: 'medium',
-    });
-
-    task.dispatchApprovalId = correctionApproval.approvalId;
-    runRecord.status = 'CORRECTION_REQUIRED';
-    task.status = 'CORRECTION_REQUIRED';
-    this._persist();
-    this._emit('CORRECTION_REQUESTED', {
-      taskId: task.taskId,
-      runId,
-      approvalId: correctionApproval.approvalId,
-      nextAction: review.nextAction,
-    });
-
-    return { run: structuredClone(runRecord), correctionApproval };
   }
 
   async createTaskCheckpoint({ runId, approvalId }) {
@@ -751,14 +966,26 @@ export class DesktopTaskService {
       err.status = 404;
       throw err;
     }
+    if (runRecord.status !== 'TASK_VERIFIED') {
+      const err = new PermissionDeniedError(
+        `Cannot create checkpoint in run state "${runRecord.status}"; TASK_VERIFIED required.`,
+        { provider: 'orchestrator', code: 'invalid_state_transition' },
+      );
+      err.status = 409;
+      throw err;
+    }
     const task = this.tasks.get(runRecord.taskId);
     this._assertWorkspace(runRecord.workspaceId);
 
     this.approvalService.consumeApproval(approvalId, {
       expectedTaskId: task.taskId,
+      expectedRunId: runId,
       expectedPlanRevision: task.planRevision,
       expectedWorkspaceId: task.workspaceId,
       expectedAction: 'local_checkpoint_creation',
+      expectedCommandOrOperation: `nexus(checkpoint): ${task.taskId} (${runId})`,
+      expectedCommandArgs: ['git-checkpoint', task.taskId, runId],
+      expectedAffectedPaths: task.allowedPaths,
     });
 
     return createSafeLocalCheckpoint({
@@ -775,7 +1002,19 @@ export class DesktopTaskService {
       err.status = 404;
       throw err;
     }
+    if (runRecord.status === 'CANCELED' || runRecord.status === 'TASK_VERIFIED') {
+      return {
+        runId,
+        status: runRecord.status,
+        terminationVerified: runRecord.terminationVerified ?? true,
+      };
+    }
+
     const task = this.tasks.get(runRecord.taskId);
+    if (ALLOWED_RUN_TRANSITIONS[runRecord.status]?.has('CANCELING')) {
+      this._transitionRun(runRecord, 'CANCELING');
+    }
+    this._persist();
     this._emit('CANCELLATION_REQUESTED', { taskId: runRecord.taskId, runId });
 
     const controller = this.activeControllers.get(runId);
@@ -788,19 +1027,40 @@ export class DesktopTaskService {
     if (devAdapter && typeof devAdapter.cancelRun === 'function') {
       devCancel = await devAdapter.cancelRun(runId).catch(() => ({ terminationVerified: false }));
     }
-    const verifyCancels = await cancelAllVerifications();
-    const allVerified =
-      (devCancel?.terminationVerified ?? true) && verifyCancels.every((v) => v.terminationVerified);
 
+    // Target ONLY verification processes owned by this runId
+    const verifyCancels = await cancelVerificationForRun(runId);
+    const remainingRunPids = getActiveVerificationPids(runId);
+    const allVerified =
+      (devCancel?.terminationVerified ?? true) &&
+      verifyCancels.every((v) => v.terminationVerified) &&
+      remainingRunPids.length === 0;
+
+    runRecord.terminationVerified = allVerified;
     this.approvalService.cancelForTask(runRecord.taskId);
-    this.activeWorkspaceRuns.delete(runRecord.workspaceId);
     this.activeControllers.delete(runId);
 
-    runRecord.status = allVerified ? 'CANCELED' : 'BLOCKED';
-    runRecord.endedAt = new Date().toISOString();
-    if (!allVerified) {
-      runRecord.error = 'Process-tree termination could not be verified; further writes blocked.';
+    if (allVerified) {
+      if (this.activeWorkspaceRuns.get(runRecord.workspaceId) === runId) {
+        this.activeWorkspaceRuns.delete(runRecord.workspaceId);
+      }
+      if (ALLOWED_RUN_TRANSITIONS[runRecord.status]?.has('CANCELED')) {
+        this._transitionRun(runRecord, 'CANCELED');
+      } else {
+        runRecord.status = 'CANCELED';
+      }
+    } else {
+      // Keep workspace locked when termination is uncertain!
+      if (ALLOWED_RUN_TRANSITIONS[runRecord.status]?.has('BLOCKED')) {
+        this._transitionRun(runRecord, 'BLOCKED');
+      } else {
+        runRecord.status = 'BLOCKED';
+      }
+      runRecord.error =
+        'Process-tree termination could not be verified; workspace lock retained and further writes blocked.';
     }
+
+    runRecord.endedAt = new Date().toISOString();
     if (task) task.status = runRecord.status;
     this._persist();
 
