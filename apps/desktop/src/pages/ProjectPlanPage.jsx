@@ -1,214 +1,386 @@
-import React, { useState } from 'react';
-import { CheckCircle2, Clock, Lock, Shield, Sparkles } from 'lucide-react';
+import React, { useEffect, useState } from 'react';
+import {
+  BookOpen,
+  CheckCircle2,
+  Clock,
+  Download,
+  GitFork,
+  Layers,
+  Lock,
+  Search,
+  Sparkles,
+} from 'lucide-react';
+import { desktopApi } from '../services/desktop-api.js';
 import { useAppStore } from '../stores/app-store.js';
-
-const MILESTONES = [
-  {
-    id: '01',
-    title: 'Phase 0–1: Subscription Integration POC',
-    summary: 'Official Sign in with ChatGPT (PKCE + DPAPI) and unmodified Antigravity CLI.',
-    status: 'Verified',
-    criteria: [
-      'DPAPI-encrypted SIWC session & JWKS verification',
-      'Live ChatGPT model discovery & streaming inference',
-      'Antigravity CLI detection, bounded file creation & cancellation',
-    ],
-  },
-  {
-    id: '02',
-    title: 'Phase 2: Autonomous Dual-Agent Orchestration',
-    summary: 'Bounded Supervisor-to-Developer loop with deterministic verification gates.',
-    status: 'Verified',
-    criteria: [
-      '2 sequential tasks completed with automated correction loop',
-      'Fail-closed Git evidence collector & safe local checkpoints',
-      'JSONL run journal & crash-safe state recovery',
-    ],
-  },
-  {
-    id: '03',
-    title: 'Phase 3–4: Desktop Shell, Express & Monaco Editor',
-    summary: 'Hardened Electron window, loopback Express API, local workspace & multi-tab Monaco.',
-    status: 'Verified',
-    criteria: [
-      'nodeIntegration: false, contextIsolation: true, sandbox: true',
-      '127.0.0.1 Express server with x-nexus-auth & SSE event hub',
-      'Lazy File Explorer, conflict detection, Chokidar watcher, search & Git diff',
-    ],
-  },
-  {
-    id: '04',
-    title: 'Phase 5: Multi-Provider Connections & Discussion',
-    summary: 'Selectable Supervisor UI, discovered models, Workspace Context & streaming chat.',
-    status: 'Verified',
-    criteria: [
-      'Read-only Discussion mode with SafeMarkdown & image/file guards',
-      'Live ChatGPT streaming + relaunch conversation recovery verified',
-      'Gemini & Claude honestly marked Unavailable until validated',
-    ],
-  },
-  {
-    id: '05',
-    title: 'Phase 6: Desktop Task Dispatch & Orchestration',
-    summary: 'Connect AutonomousOrchestrator to Agent Control with explicit approval gates.',
-    status: 'Scheduled',
-    criteria: [
-      'Explicit approval before developer writes or verification commands',
-      'Live diff, test output, and Windows process-tree cancellation',
-    ],
-  },
-];
+import { useWorkspaceStore } from '../stores/workspace-store.js';
 
 export function ProjectPlanPage() {
-  const { providers } = useAppStore();
-  const [selectedId, setSelectedId] = useState('04');
-  const selected = MILESTONES.find((m) => m.id === selectedId) || MILESTONES[0];
+  const { settings } = useAppStore();
+  const { activeWorkspace } = useWorkspaceStore();
 
-  const chatgpt = providers.find((p) => p.id === 'chatgpt');
-  const antigravity = providers.find((p) => p.id === 'antigravity');
+  const [viewTab, setViewTab] = useState('plan'); // 'plan' | 'memory'
+  const [planData, setPlanData] = useState(null);
+  const [memoryEntries, setMemoryEntries] = useState([]);
+  const [memorySearch, setMemorySearch] = useState('');
+  const [goalPrompt, setGoalPrompt] = useState('');
+  const [busy, setBusy] = useState(null);
+  const [statusMsg, setStatusMsg] = useState(null);
+  const [errorMsg, setErrorMsg] = useState(null);
+
+  const loadPlanAndMemory = async () => {
+    if (!activeWorkspace) {
+      setPlanData(null);
+      setMemoryEntries([]);
+      return;
+    }
+    try {
+      const [pRes, mRes] = await Promise.all([
+        desktopApi.getProjectPlan(activeWorkspace.id),
+        desktopApi.getProjectMemory(
+          activeWorkspace.id,
+          memorySearch.trim() ? { search: memorySearch.trim() } : undefined,
+        ),
+      ]);
+      setPlanData(pRes);
+      setMemoryEntries(mRes?.entries ?? []);
+      setErrorMsg(null);
+    } catch (err) {
+      setErrorMsg(err?.message ?? 'Failed to load project plan & memory.');
+    }
+  };
+
+  useEffect(() => {
+    loadPlanAndMemory();
+  }, [activeWorkspace?.id, memorySearch]);
+
+  const handleGeneratePlan = async (e) => {
+    e.preventDefault();
+    if (!activeWorkspace || !goalPrompt.trim()) return;
+    setBusy('generate');
+    setErrorMsg(null);
+    setStatusMsg(null);
+    try {
+      const res = await desktopApi.proposeProjectPlan(activeWorkspace.id, {
+        projectName: activeWorkspace.name,
+        workspacePath: activeWorkspace.path,
+        goalPrompt: goalPrompt.trim(),
+        supervisorId: settings.defaultSupervisor || 'chatgpt',
+      });
+      setStatusMsg(`Draft plan revision v${res.revision} generated. Review and approve to activate.`);
+      setGoalPrompt('');
+      await loadPlanAndMemory();
+    } catch (err) {
+      setErrorMsg(err?.message ?? 'Failed to generate plan proposal.');
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  const handleApproveDraft = async (planId, revision) => {
+    setBusy('approve');
+    setErrorMsg(null);
+    setStatusMsg(null);
+    try {
+      await desktopApi.approvePlanRevision(planId, revision);
+      setStatusMsg(`Plan revision v${revision} approved and persisted to SQLite.`);
+      await loadPlanAndMemory();
+    } catch (err) {
+      setErrorMsg(err?.message ?? 'Plan approval failed.');
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  const handleExportMemory = async () => {
+    setBusy('export');
+    setErrorMsg(null);
+    setStatusMsg(null);
+    try {
+      const res = await desktopApi.exportProjectMemory();
+      setStatusMsg(`Exported ${res.files?.length ?? 0} files into .nexus/`);
+    } catch (err) {
+      setErrorMsg(err?.message ?? 'Memory export failed.');
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  const latestRev = planData?.revisions?.[0] ?? null;
+  const tasks = planData?.tasks ?? [];
+  const verifiedCount = tasks.filter((t) => t.status === 'TASK_VERIFIED').length;
 
   return (
-    <div className="mx-auto max-w-6xl grid gap-5 lg:grid-cols-12">
-      {/* Left: Project Brief */}
-      <aside className="rounded-xl border border-[var(--nexus-border)] bg-[var(--nexus-panel)] p-4 lg:col-span-3 space-y-4">
-        <div>
-          <h2 className="text-sm font-semibold text-[#F1F5F9]">Nexus AI IDE</h2>
-          <p className="text-[11px] text-[var(--nexus-muted)]">Project planning &amp; roadmap</p>
-        </div>
-
-        <div className="rounded-lg border border-[var(--nexus-border)] bg-[#0E151E] p-3 text-xs space-y-2">
-          <div className="font-semibold text-[var(--nexus-accent)]">Project brief</div>
-          <p className="text-[11px] leading-relaxed text-[var(--nexus-muted)]">
-            Local-first, subscription-powered multi-agent desktop IDE pairing selectable Supervisors
-            (ChatGPT, Gemini, Claude) with Google Antigravity as the fixed Developer Agent.
-          </p>
-        </div>
-
-        <div className="space-y-2 text-[11px]">
-          <div className="flex justify-between">
-            <span className="text-[var(--nexus-muted)]">Stack</span>
-            <span className="text-[#F1F5F9]">Electron · React · Express</span>
-          </div>
-          <div className="flex justify-between">
-            <span className="text-[var(--nexus-muted)]">Local-first</span>
-            <span className="text-emerald-300">Yes (primary)</span>
-          </div>
-          <div className="flex justify-between">
-            <span className="text-[var(--nexus-muted)]">Paid API fallback</span>
-            <span className="text-emerald-300">Disabled</span>
-          </div>
-        </div>
-      </aside>
-
-      {/* Center: Milestones & Selected Task Details */}
-      <section className="rounded-xl border border-[var(--nexus-border)] bg-[var(--nexus-panel)] p-4 lg:col-span-6 space-y-3">
-        <div>
-          <h1 className="text-sm font-semibold text-[#F1F5F9]">Project Plan — Nexus Roadmap</h1>
-          <p className="text-[11px] text-[var(--nexus-muted)]">
-            Phases 0–5 verified; persisted plan editing &amp; Phase 6 dispatch require owner approval.
-          </p>
-        </div>
-
-        <div className="space-y-2">
-          {MILESTONES.map((m) => {
-            const active = m.id === selectedId;
-            return (
-              <button
-                key={m.id}
-                type="button"
-                onClick={() => setSelectedId(m.id)}
-                className={`flex w-full items-center justify-between gap-3 rounded-xl border p-3 text-left transition ${
-                  active
-                    ? 'border-[var(--nexus-accent)] bg-[#0E1E24]'
-                    : 'border-[var(--nexus-border)] bg-[#0E151E] hover:border-[#2C3B4E]'
-                }`}
-              >
-                <div className="flex items-start gap-3 min-w-0">
-                  <span className="mt-0.5 font-mono text-xs font-semibold text-[var(--nexus-muted)]">
-                    {m.id}
-                  </span>
-                  <div className="min-w-0">
-                    <div className="truncate text-xs font-semibold text-[#F1F5F9]">{m.title}</div>
-                    <div className="truncate text-[11px] text-[var(--nexus-muted)]">{m.summary}</div>
-                  </div>
-                </div>
-                <span
-                  className={`inline-flex shrink-0 items-center gap-1 rounded-full px-2.5 py-0.5 text-[10px] font-semibold ${
-                    m.status === 'Verified'
-                      ? 'bg-emerald-500/15 text-emerald-300'
-                      : 'bg-amber-500/15 text-amber-300'
-                  }`}
-                >
-                  {m.status === 'Verified' ? <CheckCircle2 size={11} /> : <Clock size={11} />}
-                  {m.status}
-                </span>
-              </button>
-            );
-          })}
-        </div>
-
-        <div className="rounded-xl border border-[var(--nexus-border)] bg-[#0E151E] p-4 space-y-2">
-          <div className="text-xs font-semibold text-[#F1F5F9]">
-            {selected.id} · Acceptance Criteria
-          </div>
-          <ul className="space-y-1.5 text-[11px] text-[var(--nexus-muted)]">
-            {selected.criteria.map((c) => (
-              <li key={c} className="flex items-center gap-2">
-                <CheckCircle2
-                  size={12}
-                  className={
-                    selected.status === 'Verified' ? 'text-[var(--nexus-accent)]' : 'text-slate-500'
-                  }
-                />
-                <span>{c}</span>
-              </li>
-            ))}
-          </ul>
-        </div>
-      </section>
-
-      {/* Right: Run Configuration */}
-      <aside className="rounded-xl border border-[var(--nexus-border)] bg-[var(--nexus-panel)] p-4 lg:col-span-3 space-y-4">
-        <div>
-          <h2 className="text-xs font-semibold text-[#F1F5F9]">Run configuration</h2>
-          <p className="text-[11px] text-[var(--nexus-muted)]">Accounts &amp; safety policy</p>
-        </div>
-
-        <div className="space-y-2 text-[11px]">
-          <div className="flex items-center justify-between rounded-lg border border-[var(--nexus-border)] bg-[#0E151E] px-3 py-2">
-            <span>ChatGPT Plus</span>
-            <span className="text-emerald-300">{chatgpt?.connectionStatus ?? 'connected'}</span>
-          </div>
-          <div className="flex items-center justify-between rounded-lg border border-[var(--nexus-border)] bg-[#0E151E] px-3 py-2">
-            <span>Antigravity</span>
-            <span className="text-emerald-300">{antigravity?.connectionStatus ?? 'connected'}</span>
-          </div>
-          <div className="flex items-center justify-between rounded-lg border border-[var(--nexus-border)] bg-[#0E151E] px-3 py-2 opacity-70">
-            <span>Gemini / Claude</span>
-            <span className="text-slate-400">unavailable</span>
-          </div>
-        </div>
-
-        <div className="rounded-lg border border-[var(--nexus-border)] bg-[#0E151E] p-3 text-[11px] space-y-1.5">
-          <div className="flex items-center gap-1.5 font-semibold text-[#F1F5F9]">
-            <Shield size={13} className="text-[var(--nexus-accent)]" />
-            Safety controls
-          </div>
-          <div className="text-[var(--nexus-muted)]">• Read-only Discussion active</div>
-          <div className="text-[var(--nexus-muted)]">• Approval required for writes</div>
-          <div className="text-[var(--nexus-muted)]">• Local-only workspace storage</div>
+    <div className="mx-auto max-w-6xl space-y-4">
+      {/* Header Controls */}
+      <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[var(--nexus-border)] bg-[var(--nexus-panel)] px-4 py-3">
+        <div className="flex items-center gap-2">
+          <button
+            type="button"
+            onClick={() => setViewTab('plan')}
+            className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold ${
+              viewTab === 'plan'
+                ? 'bg-[var(--nexus-accent)] text-[#081217]'
+                : 'bg-[#0E151E] text-[var(--nexus-muted)] hover:text-[#F1F5F9]'
+            }`}
+          >
+            <Layers size={13} />
+            Project Plan &amp; DAG
+          </button>
+          <button
+            type="button"
+            onClick={() => setViewTab('memory')}
+            className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold ${
+              viewTab === 'memory'
+                ? 'bg-[var(--nexus-accent)] text-[#081217]'
+                : 'bg-[#0E151E] text-[var(--nexus-muted)] hover:text-[#F1F5F9]'
+            }`}
+          >
+            <BookOpen size={13} />
+            Project Memory ({memoryEntries.length})
+          </button>
         </div>
 
         <button
           type="button"
-          disabled
-          className="flex w-full cursor-not-allowed items-center justify-center gap-1.5 rounded-lg bg-[#1F2B38] px-3 py-2 text-xs font-semibold text-[var(--nexus-muted)]"
-          title="Desktop orchestration dispatch activates in Phase 6"
+          data-testid="export-nexus-memory-btn"
+          disabled={!activeWorkspace || busy === 'export'}
+          onClick={handleExportMemory}
+          className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--nexus-border)] bg-[#0E151E] px-3 py-1.5 text-xs font-semibold text-[#F1F5F9] hover:border-[var(--nexus-accent)] disabled:opacity-40"
         >
-          <Lock size={13} />
-          Phase 6 Approval Required
+          <Download size={13} />
+          {busy === 'export' ? 'Exporting...' : 'Export .nexus/ Memory'}
         </button>
-      </aside>
+      </div>
+
+      {statusMsg && (
+        <div className="rounded-lg border border-emerald-500/40 bg-emerald-500/10 px-3 py-2 text-xs text-emerald-300">
+          {statusMsg}
+        </div>
+      )}
+      {errorMsg && (
+        <div className="rounded-lg border border-red-500/40 bg-red-500/10 px-3 py-2 text-xs text-red-300">
+          {errorMsg}
+        </div>
+      )}
+
+      {!activeWorkspace ? (
+        <div className="rounded-xl border border-[var(--nexus-border)] bg-[var(--nexus-panel)] p-8 text-center text-xs text-[var(--nexus-muted)]">
+          Open a local project workspace first to generate plans, inspect task dependencies, and view SQLite project memory.
+        </div>
+      ) : viewTab === 'memory' ? (
+        <section className="rounded-xl border border-[var(--nexus-border)] bg-[var(--nexus-panel)] p-4 space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h1 className="text-sm font-semibold text-[#F1F5F9]">
+                Shared Project Memory — {activeWorkspace.name}
+              </h1>
+              <p className="text-[11px] text-[var(--nexus-muted)]">
+                Authoritative SQLite project memory distinguishing owner-approved facts from suggestions.
+              </p>
+            </div>
+            <div className="flex items-center gap-1.5 rounded-lg border border-[var(--nexus-border)] bg-[#0E151E] px-2.5 py-1">
+              <Search size={13} className="text-[var(--nexus-muted)]" />
+              <input
+                type="text"
+                value={memorySearch}
+                onChange={(e) => setMemorySearch(e.target.value)}
+                placeholder="Search memory..."
+                className="bg-transparent text-xs text-[#F1F5F9] outline-none"
+              />
+            </div>
+          </div>
+
+          {memoryEntries.length === 0 ? (
+            <p className="text-xs text-[var(--nexus-muted)]">
+              No project memory entries yet. Approve a plan revision to record requirements and architecture.
+            </p>
+          ) : (
+            <div className="space-y-3">
+              {memoryEntries.map((m) => (
+                <div
+                  key={m.memory_id}
+                  data-testid="memory-entry-card"
+                  className="rounded-lg border border-[var(--nexus-border)] bg-[#0E151E] p-3.5 space-y-1.5 text-xs"
+                >
+                  <div className="flex items-center justify-between">
+                    <span className="font-semibold text-[#F1F5F9]">{m.title}</span>
+                    <div className="flex items-center gap-2">
+                      <span className="rounded bg-[#17212C] px-2 py-0.5 font-mono text-[10px] uppercase text-[var(--nexus-accent)]">
+                        {m.category}
+                      </span>
+                      <span className="text-[10px] text-emerald-300">
+                        {m.approvedFact ? 'Approved Fact' : 'Suggestion'} · Rev {m.plan_revision}
+                      </span>
+                    </div>
+                  </div>
+                  <pre className="whitespace-pre-wrap font-sans text-[11px] leading-relaxed text-slate-300">
+                    {m.content}
+                  </pre>
+                </div>
+              ))}
+            </div>
+          )}
+        </section>
+      ) : (
+        <div className="grid gap-4 lg:grid-cols-12">
+          {/* Left: Generate Plan with Supervisor */}
+          <aside className="space-y-4 lg:col-span-4">
+            <form
+              onSubmit={handleGeneratePlan}
+              className="rounded-xl border border-[var(--nexus-border)] bg-[var(--nexus-panel)] p-4 space-y-3"
+            >
+              <div className="flex items-center gap-1.5 text-xs font-semibold text-[#F1F5F9]">
+                <Sparkles size={14} className="text-[var(--nexus-accent)]" />
+                Generate Structured Project Plan
+              </div>
+              <p className="text-[11px] text-[var(--nexus-muted)]">
+                Ask your selected Supervisor ({settings.defaultSupervisor?.toUpperCase()}) to generate phases, tasks, dependencies, and acceptance criteria.
+              </p>
+              <textarea
+                rows={4}
+                required
+                data-testid="plan-goal-input"
+                value={goalPrompt}
+                onChange={(e) => setGoalPrompt(e.target.value)}
+                placeholder="Describe the project or feature (e.g., Build a two-phase calculator module with validation and unit tests)..."
+                className="w-full rounded-lg border border-[var(--nexus-border)] bg-[#0E151E] p-2.5 text-xs text-[#F1F5F9] outline-none focus:border-[var(--nexus-accent)]"
+              />
+              <button
+                type="submit"
+                data-testid="generate-plan-btn"
+                disabled={busy === 'generate' || !goalPrompt.trim()}
+                className="w-full rounded-lg bg-[var(--nexus-accent)] px-3 py-2 text-xs font-semibold text-[#081217] hover:opacity-90 disabled:opacity-40"
+              >
+                {busy === 'generate' ? 'Generating Plan...' : 'Generate Plan Proposal'}
+              </button>
+            </form>
+
+            {planData?.plan && (
+              <div className="rounded-xl border border-[var(--nexus-border)] bg-[var(--nexus-panel)] p-4 space-y-2 text-xs">
+                <div className="font-semibold text-[#F1F5F9]">Plan Summary</div>
+                <div className="flex justify-between text-[11px]">
+                  <span className="text-[var(--nexus-muted)]">Active Revision</span>
+                  <span className="font-mono">v{planData.plan.current_revision}</span>
+                </div>
+                <div className="flex justify-between text-[11px]">
+                  <span className="text-[var(--nexus-muted)]">Status</span>
+                  <span className="text-[var(--nexus-accent)]">{planData.plan.status}</span>
+                </div>
+                <div className="flex justify-between text-[11px]">
+                  <span className="text-[var(--nexus-muted)]">Verified Tasks</span>
+                  <span className="font-mono">
+                    {verifiedCount} / {tasks.length}
+                  </span>
+                </div>
+              </div>
+            )}
+          </aside>
+
+          {/* Right: Draft Approval + Materialized Phases & DAG Tasks */}
+          <section className="space-y-4 lg:col-span-8">
+            {latestRev && latestRev.status === 'DRAFT' && (
+              <div
+                data-testid="draft-plan-banner"
+                className="rounded-xl border border-amber-500/40 bg-amber-500/10 p-4 space-y-3"
+              >
+                <div className="flex items-center justify-between">
+                  <div>
+                    <div className="text-xs font-semibold text-amber-200">
+                      Draft Plan Proposal (v{latestRev.revision}) — Owner Approval Required
+                    </div>
+                    <div className="text-[11px] text-slate-300">{latestRev.spec?.objective}</div>
+                  </div>
+                  <button
+                    type="button"
+                    data-testid="approve-plan-btn"
+                    disabled={busy === 'approve'}
+                    onClick={() => handleApproveDraft(planData.plan.plan_id, latestRev.revision)}
+                    className="rounded-lg bg-[var(--nexus-accent)] px-3.5 py-1.5 text-xs font-semibold text-[#081217] hover:opacity-90"
+                  >
+                    {busy === 'approve' ? 'Activating...' : 'Approve Plan Revision'}
+                  </button>
+                </div>
+                <div className="space-y-1.5">
+                  {(latestRev.spec?.tasks ?? []).map((t) => (
+                    <div
+                      key={t.taskId}
+                      className="flex items-center justify-between rounded bg-[#0E151E] px-3 py-1.5 text-[11px]"
+                    >
+                      <span>
+                        <strong className="font-mono text-[var(--nexus-accent)]">{t.taskId}</strong>{' '}
+                        · {t.title}
+                      </span>
+                      <span className="font-mono text-[var(--nexus-muted)]">
+                        deps: {(t.dependencies || []).join(', ') || 'none'}
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
+
+            <div className="rounded-xl border border-[var(--nexus-border)] bg-[var(--nexus-panel)] p-4 space-y-3">
+              <div className="flex items-center justify-between">
+                <h2 className="text-sm font-semibold text-[#F1F5F9]">
+                  {planData?.plan ? planData.plan.title : 'Active Project Plan'}
+                </h2>
+                <span className="inline-flex items-center gap-1 text-[11px] text-[var(--nexus-muted)]">
+                  <Lock size={12} />
+                  Approved revisions immutable
+                </span>
+              </div>
+
+              {tasks.length === 0 ? (
+                <p className="text-xs text-[var(--nexus-muted)]">
+                  No approved tasks yet. Generate and approve a plan proposal on the left.
+                </p>
+              ) : (
+                <div className="space-y-2">
+                  {tasks.map((t) => (
+                    <div
+                      key={t.task_id}
+                      data-testid={`plan-task-${t.task_id}`}
+                      className="rounded-lg border border-[var(--nexus-border)] bg-[#0E151E] p-3 text-xs space-y-1.5"
+                    >
+                      <div className="flex items-center justify-between">
+                        <div>
+                          <span className="font-mono font-semibold text-[var(--nexus-accent)]">
+                            {t.task_id}
+                          </span>
+                          <span className="ml-2 font-semibold text-[#F1F5F9]">{t.title}</span>
+                        </div>
+                        <span
+                          className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-semibold ${
+                            t.status === 'TASK_VERIFIED'
+                              ? 'bg-emerald-500/15 text-emerald-300'
+                              : 'bg-[#17212C] text-slate-300'
+                          }`}
+                        >
+                          {t.status === 'TASK_VERIFIED' ? (
+                            <CheckCircle2 size={11} />
+                          ) : (
+                            <Clock size={11} />
+                          )}
+                          {t.status}
+                        </span>
+                      </div>
+                      <p className="text-[11px] text-[var(--nexus-muted)]">{t.objective}</p>
+                      <div className="flex flex-wrap items-center gap-3 text-[10px] text-slate-400">
+                        <span className="inline-flex items-center gap-1 font-mono">
+                          <GitFork size={11} />
+                          Dependencies: {t.dependencies?.length ? t.dependencies.join(', ') : 'None'}
+                        </span>
+                        <span className="font-mono">Phase: {t.phase_id}</span>
+                        <span className="font-mono">Task Rev: {t.task_revision}</span>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          </section>
+        </div>
+      )}
     </div>
   );
 }

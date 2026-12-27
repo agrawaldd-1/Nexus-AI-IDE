@@ -448,9 +448,48 @@ export function registerIpcHandlers({
   ipcMain.handle('nexus:approval-resolve', async (event, rawInput) => {
     verify(event);
     const { approvalId, decision } = ResolveApprovalSchema.parse(rawInput);
+    let ownerConfirmed = false;
+    let confirmationMethod = 'none';
+
+    if (decision === 'approve') {
+      const pending = backend.services.approvalService.getApproval(approvalId);
+      if (!pending) {
+        throw new Error(`Approval "${approvalId}" not found.`);
+      }
+      const win = getWindow?.();
+      const res = await dialog.showMessageBox(win ?? undefined, {
+        type: 'question',
+        buttons: ['Deny', 'Approve'],
+        defaultId: 0,
+        cancelId: 0,
+        noLink: true,
+        title: 'Nexus AI IDE — Owner Authorization Required',
+        message: `Approve ${pending.action}?`,
+        detail: [
+          `Operation: ${pending.commandOrOperation}`,
+          `Task: ${pending.taskId} (rev ${pending.planRevision})`,
+          `Run: ${pending.runId ?? 'initial dispatch'}`,
+          `Paths: ${(pending.affectedPaths || []).join(', ') || '.'}`,
+          `Digest: ${pending.actionDigest.slice(0, 16)}...`,
+        ].join('\n'),
+      });
+      if (res.response !== 1) {
+        return backend.services.approvalService.resolveApproval(approvalId, {
+          decision: 'deny',
+          privilegedCaller: true,
+          ownerConfirmed: false,
+          confirmationMethod: 'native_dialog_denied',
+        });
+      }
+      ownerConfirmed = true;
+      confirmationMethod = 'native_dialog';
+    }
+
     return backend.services.approvalService.resolveApproval(approvalId, {
       decision,
       privilegedCaller: true,
+      ownerConfirmed,
+      confirmationMethod,
     });
   });
 
@@ -460,6 +499,10 @@ export function registerIpcHandlers({
     const active = workspaceService.activeWorkspace;
     if (!active) {
       throw new Error('No active workspace open.');
+    }
+    const mode = backend.services.workflowEngine.getMode(active.id);
+    if (mode === 'DISCUSSION' || mode === 'PAUSED' || mode === 'STOPPED') {
+      throw new Error(`Cannot start task while workflow mode is ${mode}.`);
     }
     return backend.services.desktopTaskService.startAuthorizedTask({
       taskId,
@@ -472,6 +515,13 @@ export function registerIpcHandlers({
   ipcMain.handle('nexus:run-verify', async (event, rawInput) => {
     verify(event);
     const { runId, approvalId } = RunVerifyIpcSchema.parse(rawInput);
+    const active = workspaceService.activeWorkspace;
+    if (active) {
+      const mode = backend.services.workflowEngine.getMode(active.id);
+      if (mode === 'DISCUSSION' || mode === 'PAUSED' || mode === 'STOPPED') {
+        throw new Error(`Cannot verify run while workflow mode is ${mode}.`);
+      }
+    }
     return backend.services.desktopTaskService.executeVerification({ runId, approvalId });
   });
 
@@ -491,5 +541,152 @@ export function registerIpcHandlers({
     verify(event);
     const { runId, approvalId } = RunVerifyIpcSchema.parse(rawInput);
     return backend.services.desktopTaskService.createTaskCheckpoint({ runId, approvalId });
+  });
+
+  // Phase 7: Privileged Plan Activation & .nexus/ Project Memory Export
+  const PlanApproveIpcSchema = z.object({
+    planId: z.string().min(1),
+    revision: z.number().int().min(1),
+  });
+
+  ipcMain.handle('nexus:plan-approve', async (event, rawInput) => {
+    verify(event);
+    const { planId, revision } = PlanApproveIpcSchema.parse(rawInput);
+    const win = getWindow?.();
+    const res = await dialog.showMessageBox(win ?? undefined, {
+      type: 'question',
+      buttons: ['Cancel', 'Approve Plan'],
+      defaultId: 0,
+      cancelId: 0,
+      noLink: true,
+      title: 'Nexus AI IDE — Approve Project Plan',
+      message: `Approve and activate plan ${planId} (Revision ${revision})?`,
+      detail: 'Approved revisions become immutable and materialize project tasks and dependencies.',
+    });
+    if (res.response !== 1) {
+      throw new Error('Plan approval canceled by owner.');
+    }
+    return backend.services.planService.approvePlanRevision({
+      planId,
+      revision,
+      privilegedCaller: true,
+      ownerConfirmed: true,
+    });
+  });
+
+  ipcMain.handle('nexus:memory-export', async (event) => {
+    verify(event);
+    const active = workspaceService.activeWorkspace;
+    if (!active) {
+      throw new Error('No active workspace open.');
+    }
+    const win = getWindow?.();
+    const res = await dialog.showMessageBox(win ?? undefined, {
+      type: 'question',
+      buttons: ['Cancel', 'Export .nexus/'],
+      defaultId: 0,
+      cancelId: 0,
+      noLink: true,
+      title: 'Nexus AI IDE — Export Project Memory',
+      message: `Export non-secret project memory into ${active.name}/.nexus/?`,
+      detail: 'Credentials and private tokens are never exported.',
+    });
+    if (res.response !== 1) {
+      throw new Error('Project memory export canceled by owner.');
+    }
+    return backend.services.memoryExportService.exportProjectMemory({
+      projectId: active.id,
+      workspaceRoot: active.path,
+      privilegedCaller: true,
+      ownerConfirmed: true,
+    });
+  });
+
+  // Phase 8: Autonomous Multi-Task Workflow IPCs
+  const WorkflowProjectSchema = z.object({
+    projectId: z.string().min(1),
+    supervisorProvider: z.string().optional(),
+  });
+  const WorkflowDispatchSchema = z.object({
+    projectId: z.string().min(1),
+    taskId: z.string().min(1),
+    approvalId: z.string().min(1),
+    supervisorProvider: z.string().optional(),
+  });
+  const WorkflowVerifyReviewSchema = z.object({
+    projectId: z.string().min(1),
+    runId: z.string().min(1),
+    verificationApprovalId: z.string().min(1),
+  });
+  const WorkflowCancelSchema = z.object({
+    projectId: z.string().min(1),
+    runId: z.string().nullable().optional(),
+  });
+
+  ipcMain.handle('nexus:workflow-start', async (event, rawInput) => {
+    verify(event);
+    const { projectId, supervisorProvider } = WorkflowProjectSchema.parse(rawInput);
+    const active = workspaceService.activeWorkspace;
+    return backend.services.workflowEngine.startEligibleWorkflow(projectId, {
+      supervisorProvider: supervisorProvider || 'chatgpt',
+      workspacePath: active?.id === projectId ? active.path : undefined,
+    });
+  });
+
+  ipcMain.handle('nexus:workflow-dispatch', async (event, rawInput) => {
+    verify(event);
+    const { projectId, taskId, approvalId, supervisorProvider } = WorkflowDispatchSchema.parse(rawInput);
+    return backend.services.workflowEngine.executeApprovedTaskDispatch(projectId, {
+      taskId,
+      approvalId,
+      supervisorProvider: supervisorProvider || 'chatgpt',
+    });
+  });
+
+  ipcMain.handle('nexus:workflow-verify-review', async (event, rawInput) => {
+    verify(event);
+    const { projectId, runId, verificationApprovalId } = WorkflowVerifyReviewSchema.parse(rawInput);
+    const active = workspaceService.activeWorkspace;
+    return backend.services.workflowEngine.verifyAndReviewRun(projectId, {
+      runId,
+      verificationApprovalId,
+      workspacePath: active?.id === projectId ? active.path : undefined,
+    });
+  });
+
+  ipcMain.handle('nexus:workflow-cancel', async (event, rawInput) => {
+    verify(event);
+    const { projectId, runId } = WorkflowCancelSchema.parse(rawInput);
+    return backend.services.workflowEngine.cancelWorkflow(projectId, runId ?? null);
+  });
+
+  const PhaseApproveSchema = z.object({
+    projectId: z.string().min(1),
+    phaseId: z.string().min(1),
+  });
+
+  ipcMain.handle('nexus:phase-approve', async (event, rawInput) => {
+    verify(event);
+    const { projectId, phaseId } = PhaseApproveSchema.parse(rawInput);
+    const win = getWindow?.();
+    const res = await dialog.showMessageBox(win ?? undefined, {
+      type: 'question',
+      buttons: ['Cancel', 'Approve Phase Gate'],
+      defaultId: 0,
+      cancelId: 0,
+      noLink: true,
+      title: 'Nexus AI IDE — Approve Phase Gate',
+      message: `Approve phase gate "${phaseId}" and unlock the next phase?`,
+      detail: 'Only approve after reviewing all verified tasks in this phase.',
+    });
+    if (res.response !== 1) {
+      throw new Error('Phase gate approval canceled by owner.');
+    }
+    return backend.services.planService.approvePhaseGate({
+      projectId,
+      phaseId,
+      privilegedCaller: true,
+      ownerConfirmed: true,
+    });
   });
 }

@@ -44,8 +44,9 @@ try {
 
   await page.screenshot({ path: path.join(SCREENSHOT_DIR, '01-home-and-navigation.png') });
 
-  // Navigate to Agent Control and trigger mock SSE run
+  // Navigate to Agent Control -> MOCK Demonstration tab and trigger mock SSE run
   await page.getByRole('button', { name: 'Agent Control' }).click();
+  await page.getByRole('button', { name: 'MOCK Demonstration' }).click();
   await page.waitForSelector('text=MOCK DEMONSTRATION MODE', { timeout: 5_000 });
   await page.getByRole('button', { name: 'Emit Mock Run Events' }).click();
   await page.waitForSelector('text=Agent Collaboration (MOCK)', { timeout: 5_000 });

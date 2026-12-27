@@ -16,6 +16,7 @@ import {
 import { useAppStore } from '../stores/app-store.js';
 import { useOrchestrationStore } from '../stores/orchestration-store.js';
 import { useWorkspaceStore } from '../stores/workspace-store.js';
+import { desktopApi } from '../services/desktop-api.js';
 
 function statusTone(status) {
   if (status === 'TASK_VERIFIED' || status === 'PASS' || status === 'completed') {
@@ -50,16 +51,40 @@ export function AgentControlPage() {
     selectRun,
     resolveApproval,
     startApprovedTask,
+    startWorkflowTask,
     verifyRun,
+    verifyAndReviewWorkflowRun,
     reviewRun,
     cancelRun,
   } = useOrchestrationStore();
 
   const [modeTab, setModeTab] = useState('live');
   const [triggeringMock, setTriggeringMock] = useState(false);
+  const [workflowState, setWorkflowState] = useState(null);
+  const [workflowBusy, setWorkflowBusy] = useState(false);
+  const [workflowError, setWorkflowError] = useState('');
+  const [adapters, setAdapters] = useState([]);
+  const [geminiStatus, setGeminiStatus] = useState(null);
+
+  const loadWorkflowState = async () => {
+    if (!activeWorkspace?.id) return;
+    try {
+      const [wf, adp, gem] = await Promise.all([
+        desktopApi.getWorkflowState(activeWorkspace.id),
+        desktopApi.getVerificationAdapters(),
+        desktopApi.getGeminiStatus(),
+      ]);
+      setWorkflowState(wf);
+      setAdapters(adp?.adapters ?? []);
+      setGeminiStatus(gem ?? null);
+    } catch {
+      // Ignore when no plan exists yet.
+    }
+  };
 
   useEffect(() => {
     refreshAll(activeWorkspace?.id);
+    loadWorkflowState();
   }, [activeWorkspace?.id]);
 
   const chatgpt = providers.find((p) => p.id === 'chatgpt');
@@ -76,18 +101,108 @@ export function AgentControlPage() {
       activeRun.status === 'VERIFYING' ||
       activeRun.status === 'REVIEWING');
 
+  const isPlannedTask = (taskId) =>
+    Boolean(workflowState?.hasActivePlan && workflowState?.tasks?.some((t) => t.task_id === taskId));
+
+  const awaitingPhaseGate = workflowState?.phases?.find(
+    (ph) => ph.status === 'AWAITING_PHASE_APPROVAL',
+  );
+
   const handleApproveAndStart = async (approval) => {
     await resolveApproval(approval.approvalId, 'approve');
-    await startApprovedTask(
-      approval.taskId,
-      approval.approvalId,
-      settings.defaultSupervisor || 'chatgpt',
-    );
+    if (isPlannedTask(approval.taskId) && activeWorkspace?.id) {
+      await startWorkflowTask(
+        activeWorkspace.id,
+        approval.taskId,
+        approval.approvalId,
+        settings.defaultSupervisor || 'chatgpt',
+      );
+      await loadWorkflowState();
+    } else {
+      await startApprovedTask(
+        approval.taskId,
+        approval.approvalId,
+        settings.defaultSupervisor || 'chatgpt',
+      );
+    }
   };
 
   const handleApproveAndVerify = async (approval) => {
     await resolveApproval(approval.approvalId, 'approve');
-    await verifyRun(activeRun.runId, approval.approvalId);
+    if (isPlannedTask(activeRun?.taskId) && activeWorkspace?.id) {
+      await verifyAndReviewWorkflowRun(
+        activeWorkspace.id,
+        activeRun.runId,
+        approval.approvalId,
+      );
+      await loadWorkflowState();
+    } else {
+      await verifyRun(activeRun.runId, approval.approvalId);
+    }
+  };
+
+  const handleApprovePhaseGate = async () => {
+    if (!activeWorkspace?.id || !awaitingPhaseGate) return;
+    setWorkflowBusy(true);
+    setWorkflowError('');
+    try {
+      await desktopApi.approvePhaseGate(activeWorkspace.id, awaitingPhaseGate.phase_id);
+      await Promise.all([refreshAll(activeWorkspace.id), loadWorkflowState()]);
+    } catch (err) {
+      setWorkflowError(err?.message || 'Failed to approve phase gate.');
+    } finally {
+      setWorkflowBusy(false);
+    }
+  };
+
+  const handleWorkflowStart = async () => {
+    if (!activeWorkspace?.id) return;
+    setWorkflowBusy(true);
+    setWorkflowError('');
+    try {
+      await desktopApi.workflowStart(activeWorkspace.id, settings.defaultSupervisor || 'chatgpt');
+      await Promise.all([refreshAll(activeWorkspace.id), loadWorkflowState()]);
+    } catch (err) {
+      setWorkflowError(err?.message || 'Failed to start eligible workflow.');
+    } finally {
+      setWorkflowBusy(false);
+    }
+  };
+
+  const handleWorkflowModeChange = async (nextMode) => {
+    if (!activeWorkspace?.id) return;
+    setWorkflowBusy(true);
+    setWorkflowError('');
+    try {
+      const wf = await desktopApi.setWorkflowMode(activeWorkspace.id, nextMode);
+      setWorkflowState(wf);
+    } catch (err) {
+      setWorkflowError(err?.message || 'Failed to change workflow mode.');
+    } finally {
+      setWorkflowBusy(false);
+    }
+  };
+
+  const handleStopSafeBoundary = async () => {
+    if (!activeWorkspace?.id) return;
+    setWorkflowBusy(true);
+    try {
+      const wf = await desktopApi.stopWorkflowSafeBoundary(activeWorkspace.id);
+      setWorkflowState(wf);
+    } finally {
+      setWorkflowBusy(false);
+    }
+  };
+
+  const handleAcknowledgeRecovery = async () => {
+    if (!activeWorkspace?.id) return;
+    setWorkflowBusy(true);
+    try {
+      await desktopApi.acknowledgeWorkflowRecovery(activeWorkspace.id);
+      await loadWorkflowState();
+    } finally {
+      setWorkflowBusy(false);
+    }
   };
 
   const handleRunMock = async () => {
@@ -152,9 +267,125 @@ export function AgentControlPage() {
         </div>
       </div>
 
-      {error && (
+      {(error || workflowError) && (
         <div className="rounded-lg border border-red-500/40 bg-red-500/10 px-3 py-2 text-xs text-red-300">
-          {error}
+          {workflowError || error}
+        </div>
+      )}
+
+      {modeTab === 'live' && activeWorkspace && workflowState && (
+        <div
+          data-testid="autonomous-workflow-bar"
+          className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[var(--nexus-border)] bg-[var(--nexus-panel)] px-4 py-3 text-xs"
+        >
+          <div className="flex flex-wrap items-center gap-3">
+            <div>
+              <span className="text-[var(--nexus-muted)]">Mode: </span>
+              <select
+                data-testid="workflow-mode-select"
+                value={workflowState.mode}
+                disabled={workflowBusy}
+                onChange={(e) => handleWorkflowModeChange(e.target.value)}
+                className="rounded border border-[var(--nexus-border)] bg-[#0E151E] px-2 py-1 text-xs text-[#F1F5F9]"
+              >
+                <option value="DISCUSSION">DISCUSSION (Read-Only)</option>
+                <option value="MANUAL">MANUAL</option>
+                <option value="SEMI_AUTONOMOUS">SEMI_AUTONOMOUS</option>
+                <option value="PAUSED">PAUSED</option>
+                <option value="STOPPED">STOPPED</option>
+              </select>
+            </div>
+            <div className="text-[11px] text-[var(--nexus-muted)]">
+              Plan Progress:{' '}
+              <strong className="text-[#F1F5F9]">
+                {workflowState.verifiedCount}/{workflowState.totalTasks} verified
+              </strong>{' '}
+              · Queue: {workflowState.queue?.counts?.queued ?? 0} queued,{' '}
+              {workflowState.queue?.counts?.running ?? 0} running,{' '}
+              {workflowState.queue?.counts?.completed ?? 0} completed
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            {awaitingPhaseGate && (
+              <button
+                type="button"
+                data-testid="approve-phase-gate-btn"
+                disabled={workflowBusy}
+                onClick={handleApprovePhaseGate}
+                className="rounded-lg bg-emerald-500 px-3 py-1.5 text-xs font-semibold text-[#081217] hover:bg-emerald-400"
+              >
+                Approve Phase Gate ({awaitingPhaseGate.title})
+              </button>
+            )}
+            {workflowState.recoveryPending && (
+              <button
+                type="button"
+                data-testid="ack-recovery-btn"
+                disabled={workflowBusy}
+                onClick={handleAcknowledgeRecovery}
+                className="rounded-lg bg-amber-500 px-3 py-1.5 text-xs font-semibold text-[#081217] hover:bg-amber-400"
+              >
+                Acknowledge Recovery
+              </button>
+            )}
+            <button
+              type="button"
+              data-testid="start-eligible-workflow-btn"
+              disabled={workflowBusy || !workflowState.hasActivePlan || workflowState.recoveryPending}
+              onClick={handleWorkflowStart}
+              className="inline-flex items-center gap-1.5 rounded-lg bg-[var(--nexus-accent)] px-3 py-1.5 text-xs font-semibold text-[#081217] hover:opacity-90 disabled:opacity-50"
+            >
+              <Play size={12} />
+              Start Eligible Workflow
+            </button>
+            <button
+              type="button"
+              data-testid="stop-safe-boundary-btn"
+              disabled={workflowBusy}
+              onClick={handleStopSafeBoundary}
+              className="rounded-lg border border-[var(--nexus-border)] bg-[#0E151E] px-2.5 py-1.5 text-xs text-[#F1F5F9] hover:border-amber-400"
+            >
+              Stop Safe Boundary
+            </button>
+          </div>
+          {(adapters.length > 0 || geminiStatus) && (
+            <div
+              data-testid="phase9-review-adapters-bar"
+              className="flex w-full flex-wrap items-center justify-between gap-2 border-t border-[var(--nexus-border)] pt-2 text-[11px] text-[var(--nexus-muted)]"
+            >
+              <div className="flex flex-wrap items-center gap-2">
+                <span>Verification Adapters:</span>
+                {adapters.map((a) => (
+                  <span
+                    key={a.id}
+                    className={`rounded px-1.5 py-0.5 font-mono text-[10px] ${
+                      a.available
+                        ? 'bg-emerald-500/15 text-emerald-300'
+                        : 'bg-slate-700/40 text-slate-400'
+                    }`}
+                  >
+                    {a.id}: {a.available ? `ready (${a.version})` : 'unavailable'}
+                  </span>
+                ))}
+              </div>
+              {geminiStatus && (
+                <div className="flex items-center gap-1.5">
+                  <span>Gemini Supervisor:</span>
+                  <span
+                    data-testid="gemini-status-badge"
+                    className={`rounded px-1.5 py-0.5 font-mono text-[10px] ${
+                      geminiStatus.available
+                        ? 'bg-emerald-500/15 text-emerald-300'
+                        : 'bg-amber-500/15 text-amber-300'
+                    }`}
+                  >
+                    {geminiStatus.connectionStatus}
+                  </span>
+                </div>
+              )}
+            </div>
+          )}
         </div>
       )}
 

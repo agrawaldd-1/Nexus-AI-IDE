@@ -7,6 +7,7 @@ import { ApprovalService } from '../../packages/core/permissions/approval-servic
 import { DesktopTaskService } from '../../packages/core/orchestrator/desktop-task-service.js';
 import { discoverTrustedNodeRuntime } from '../../packages/core/verification/node-runtime.js';
 import { resolveApprovedCommand } from '../../packages/core/verification/command-registry.js';
+import { defaultFixtureRegistry } from '../../packages/core/verification/fixture-registry.js';
 import { ProviderManager } from '../../packages/providers/manager.js';
 
 function createFakeProviders({ softDeny = false, supVerdict = 'PASS', delayMs = 20 } = {}) {
@@ -90,6 +91,7 @@ async function createGitWorkspace() {
   spawnSync('git', ['config', 'user.email', 'test@local.invalid'], { cwd: ws, shell: false });
   spawnSync('git', ['add', '.'], { cwd: ws, shell: false });
   spawnSync('git', ['commit', '-m', 'init'], { cwd: ws, shell: false });
+  defaultFixtureRegistry.registerFixture(ws, { owner: 'vitest', purpose: 'phase6_test' });
   return ws;
 }
 
@@ -127,15 +129,32 @@ describe('Phase 6: Runtime Isolation, ApprovalService & DesktopTaskService', () 
 
     // Unprivileged HTTP/renderer resolution must fail
     expect(() =>
-      svc.resolveApproval(app.approvalId, { decision: 'approve', privilegedCaller: false }),
+      svc.resolveApproval(app.approvalId, {
+        decision: 'approve',
+        privilegedCaller: false,
+        ownerConfirmed: true,
+        confirmationMethod: 'native_dialog',
+      }),
     ).toThrow(/privileged desktop IPC/i);
 
-    // Privileged approve succeeds
+    // Privileged IPC without owner confirmation must fail
+    expect(() =>
+      svc.resolveApproval(app.approvalId, {
+        decision: 'approve',
+        privilegedCaller: true,
+        ownerConfirmed: false,
+      }),
+    ).toThrow(/owner confirmation/i);
+
+    // Privileged approve with owner confirmation succeeds
     const approved = svc.resolveApproval(app.approvalId, {
       decision: 'approve',
       privilegedCaller: true,
+      ownerConfirmed: true,
+      confirmationMethod: 'native_dialog',
     });
     expect(approved.status).toBe('Approved');
+    expect(approved.ownerConfirmed).toBe(true);
 
     // Mismatched workspace fails
     expect(() =>
@@ -179,7 +198,12 @@ describe('Phase 6: Runtime Isolation, ApprovalService & DesktopTaskService', () 
     });
     now += 10_000;
     expect(() =>
-      svc.resolveApproval(app2.approvalId, { decision: 'approve', privilegedCaller: true }),
+      svc.resolveApproval(app2.approvalId, {
+        decision: 'approve',
+        privilegedCaller: true,
+        ownerConfirmed: true,
+        confirmationMethod: 'native_dialog',
+      }),
     ).toThrow(/expired/i);
   });
 
@@ -230,6 +254,8 @@ describe('Phase 6: Runtime Isolation, ApprovalService & DesktopTaskService', () 
       approvalService.resolveApproval(approval.approvalId, {
         decision: 'approve',
         privilegedCaller: true,
+        ownerConfirmed: true,
+        confirmationMethod: 'native_dialog',
       });
       const run = await taskService.startAuthorizedTask({
         taskId: task.taskId,
@@ -248,6 +274,8 @@ describe('Phase 6: Runtime Isolation, ApprovalService & DesktopTaskService', () 
       approvalService.resolveApproval(second.approval.approvalId, {
         decision: 'approve',
         privilegedCaller: true,
+        ownerConfirmed: true,
+        confirmationMethod: 'native_dialog',
       });
       await expect(
         taskService.startAuthorizedTask({
@@ -255,7 +283,7 @@ describe('Phase 6: Runtime Isolation, ApprovalService & DesktopTaskService', () 
           approvalId: second.approval.approvalId,
           workspaceId: 'ws-1',
         }),
-      ).rejects.toThrow(/single-writer|already in progress/i);
+      ).rejects.toThrow(/durable workspace lock|single-writer|already in progress/i);
 
       // Wait for Antigravity turn + evidence capture -> AWAITING_VERIFICATION_APPROVAL
       await new Promise((r) => setTimeout(r, 250));
@@ -273,6 +301,8 @@ describe('Phase 6: Runtime Isolation, ApprovalService & DesktopTaskService', () 
       approvalService.resolveApproval(waitingRun.verificationApprovalId, {
         decision: 'approve',
         privilegedCaller: true,
+        ownerConfirmed: true,
+        confirmationMethod: 'native_dialog',
       });
       const verifiedRun = await taskService.executeVerification({
         runId: run.runId,

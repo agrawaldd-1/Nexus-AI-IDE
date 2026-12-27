@@ -1,5 +1,6 @@
 import { ChatGPTAdapter } from './chatgpt/index.js';
 import { AntigravityAdapter } from './antigravity/index.js';
+import { GeminiSupervisorAdapter } from './gemini/index.js';
 import { ProviderError, UnsupportedCapabilityError } from '../shared/errors.js';
 
 /**
@@ -16,6 +17,7 @@ export class ProviderManager {
     this.adapters = {
       chatgpt: opts.chatgpt ?? new ChatGPTAdapter(),
       antigravity: opts.antigravity ?? new AntigravityAdapter(),
+      gemini: opts.gemini ?? new GeminiSupervisorAdapter(),
     };
     this.cachedModels = new Map();
   }
@@ -27,9 +29,12 @@ export class ProviderManager {
   async getAllProviderStatuses({ includeAgyUsage = false } = {}) {
     const chatgpt = this.adapters.chatgpt;
     const agy = this.adapters.antigravity;
+    const gemini = this.adapters.gemini;
 
     const chatgptStatus = await chatgpt.getConnectionStatus().catch(() => 'error');
     const agyStatus = await agy.getConnectionStatus().catch(() => 'unavailable');
+    const geminiStatus = await gemini.getConnectionStatus().catch(() => 'unavailable');
+    const geminiCli = await gemini.detectCli?.().catch(() => ({ installed: false, reason: 'Discovery failed.' }));
 
     let agyUsage = { status: 'unknown', source: 'agy_usage_json' };
     if (includeAgyUsage && agyStatus === 'connected') {
@@ -61,21 +66,14 @@ export class ProviderManager {
         id: 'gemini',
         name: 'Google Gemini',
         role: 'selectable_supervisor',
-        connectionStatus: 'unavailable',
-        available: false,
-        reason: 'Deferred to Phase 9; requires official authorized integration.',
-        capabilities: {
-          provider: 'gemini',
-          roles: ['supervisor', 'reviewer'],
-          streaming: false,
-          modelDiscovery: false,
-          imageInput: false,
-          fileInput: false,
-          imageGeneration: false,
-          readOnlyMode: true,
-          codeImplementation: false,
-        },
-        usage: { status: 'unavailable' },
+        connectionStatus: geminiStatus,
+        available: geminiStatus === 'connected',
+        reason:
+          geminiStatus === 'connected'
+            ? null
+            : geminiCli?.reason || 'Requires official authorized Gemini CLI or runtime.',
+        capabilities: gemini.capabilities(),
+        usage: { status: geminiStatus === 'connected' ? 'unknown' : 'unavailable' },
       },
       {
         id: 'claude',

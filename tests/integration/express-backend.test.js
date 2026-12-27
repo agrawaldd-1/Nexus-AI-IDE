@@ -9,6 +9,8 @@ describe('Express loopback backend security & API', () => {
   beforeAll(async () => {
     srv = await startServer({
       allowedOrigins: ['http://127.0.0.1:5173'],
+      dbPath: ':memory:',
+      skipLegacyMigration: true,
       providerDeps: {
         chatgpt: createMockChatGPTAdapter(),
         antigravity: createMockAntigravityAdapter(),
@@ -18,6 +20,7 @@ describe('Express loopback backend security & API', () => {
 
   afterAll(async () => {
     await srv?.stop();
+    srv?.services?.db?.close?.();
   });
 
   it('binds strictly to 127.0.0.1 and serves /api/health', async () => {

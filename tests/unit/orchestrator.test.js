@@ -12,6 +12,7 @@ import {
 } from '../../packages/core/orchestrator/state-machine.js';
 import { ProviderError, QuotaExceededError } from '../../packages/shared/errors.js';
 import { TASK_CONTRACT_VERSION } from '../../packages/shared/schemas/tasks.js';
+import { defaultFixtureRegistry } from '../../packages/core/verification/fixture-registry.js';
 
 function createTempEnv() {
   const ws = fs.mkdtempSync(path.join(os.tmpdir(), 'nexus-orch-ws-'));
@@ -25,10 +26,12 @@ function createTempEnv() {
   spawnSync('git', ['config', 'user.email', 'test@local.invalid'], { cwd: ws, shell: false });
   spawnSync('git', ['add', '.'], { cwd: ws, shell: false });
   spawnSync('git', ['commit', '-m', 'init'], { cwd: ws, shell: false });
+  defaultFixtureRegistry.registerFixture(ws, { owner: 'vitest', purpose: 'orchestrator_test' });
   return {
     ws,
     stateDir,
     cleanup: () => {
+      defaultFixtureRegistry.unregisterFixture(ws);
       fs.rmSync(ws, { recursive: true, force: true });
       fs.rmSync(stateDir, { recursive: true, force: true });
     },

@@ -78,4 +78,43 @@ export const desktopApi = {
   reviewRun: (runId) => getBridge().reviewRun(runId),
   cancelTaskRun: (runId) => getBridge().cancelRun(runId),
   checkpointRun: (runId, approvalId) => getBridge().checkpointRun(runId, approvalId),
+
+  // Phase 7: Projects, Plans, Dependencies, Memory & Exports
+  getProjectPlan: (projectId) =>
+    getBridge().apiRequest('GET', `/api/projects/${encodeURIComponent(projectId)}/plan`),
+  proposeProjectPlan: (projectId, payload) =>
+    getBridge().apiRequest('POST', `/api/projects/${encodeURIComponent(projectId)}/plans/propose`, payload),
+  approvePlanRevision: (planId, revision) => getBridge().approvePlanRevision(planId, revision),
+  getProjectMemory: (projectId, query) =>
+    getBridge().apiRequest('GET', `/api/projects/${encodeURIComponent(projectId)}/memory`, undefined, query),
+  exportProjectMemory: () => getBridge().exportProjectMemory(),
+
+  // Phase 8: Autonomous Multi-Task Workflow & Queue
+  getWorkflowState: (projectId) =>
+    getBridge().apiRequest('GET', `/api/projects/${encodeURIComponent(projectId)}/workflow`),
+  setWorkflowMode: (projectId, mode) =>
+    getBridge().apiRequest('POST', `/api/projects/${encodeURIComponent(projectId)}/workflow/mode`, { mode }),
+  stopWorkflowSafeBoundary: (projectId) =>
+    getBridge().apiRequest('POST', `/api/projects/${encodeURIComponent(projectId)}/workflow/stop`, {}),
+  acknowledgeWorkflowRecovery: (projectId, recoveryId) =>
+    getBridge().apiRequest('POST', `/api/projects/${encodeURIComponent(projectId)}/workflow/acknowledge-recovery`, { recoveryId }),
+  workflowStart: (projectId, supervisorProvider) =>
+    getBridge().workflowStart(projectId, supervisorProvider),
+  workflowDispatch: (projectId, taskId, approvalId, supervisorProvider) =>
+    getBridge().workflowDispatch(projectId, taskId, approvalId, supervisorProvider),
+  workflowVerifyAndReview: (projectId, runId, verificationApprovalId) =>
+    getBridge().workflowVerifyAndReview(projectId, runId, verificationApprovalId),
+  workflowCancel: (projectId, runId) =>
+    getBridge().workflowCancel(projectId, runId),
+  approvePhaseGate: (projectId, phaseId) =>
+    getBridge().approvePhaseGate(projectId, phaseId),
+
+  // Phase 9: Verification adapters, Gemini status, Supervisor safe-boundary switch
+  getVerificationAdapters: () => getBridge().apiRequest('GET', '/api/verification/adapters'),
+  getGeminiStatus: () => getBridge().apiRequest('GET', '/api/providers/gemini/status'),
+  switchSupervisor: (projectId, supervisorId, secondaryReviewer) =>
+    getBridge().apiRequest('POST', `/api/projects/${encodeURIComponent(projectId)}/supervisor/switch`, {
+      supervisorId,
+      secondaryReviewer,
+    }),
 };

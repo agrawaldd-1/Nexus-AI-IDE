@@ -11,28 +11,94 @@ import {
 } from '../../shared/security/workspace-guard.js';
 import { killProcessTree } from '../../providers/antigravity/process-runner.js';
 import { discoverTrustedNodeRuntime } from './node-runtime.js';
+import { defaultFixtureRegistry } from './fixture-registry.js';
 
 const MAX_EXCERPT_BYTES = 16_384;
-const activeVerificationPids = new Set();
+/** @type {Map<string, Set<number>>} */
+const verificationPidsByRun = new Map();
 
-export function getActiveVerificationPids() {
-  return [...activeVerificationPids];
+export function getActiveVerificationPids(runId) {
+  if (runId) {
+    return [...(verificationPidsByRun.get(runId) ?? [])];
+  }
+  const all = [];
+  for (const set of verificationPidsByRun.values()) {
+    all.push(...set);
+  }
+  return all;
 }
 
-export async function cancelAllVerifications() {
+export async function cancelVerificationForRun(runId) {
+  const pids = [...(verificationPidsByRun.get(runId) ?? [])];
   const results = [];
-  for (const pid of [...activeVerificationPids]) {
-    results.push(await killProcessTree(pid));
-    activeVerificationPids.delete(pid);
+  for (const pid of pids) {
+    const res = await killProcessTree(pid);
+    results.push(res);
+    if (res.terminationVerified) {
+      verificationPidsByRun.get(runId)?.delete(pid);
+    }
+  }
+  if ((verificationPidsByRun.get(runId)?.size ?? 0) === 0) {
+    verificationPidsByRun.delete(runId);
   }
   return results;
 }
 
+export async function cancelAllVerifications() {
+  const results = [];
+  for (const runId of [...verificationPidsByRun.keys()]) {
+    results.push(...(await cancelVerificationForRun(runId)));
+  }
+  return results;
+}
+
+export function computeVerificationSpecDigest({
+  verificationSpecId = null,
+  commandId,
+  args = [],
+  targetFile = null,
+  required = true,
+  workspaceId = null,
+  planRevision = 1,
+  taskRevision = 1,
+  runId = null,
+  attempt = 1,
+  snapshotDigest = null,
+}) {
+  return crypto
+    .createHash('sha256')
+    .update(
+      JSON.stringify({
+        verificationSpecId,
+        commandId,
+        args,
+        targetFile,
+        required: Boolean(required),
+        workspaceId,
+        planRevision,
+        taskRevision,
+        runId,
+        attempt,
+        snapshotDigest,
+      }),
+    )
+    .digest('hex');
+}
+
 /**
  * Resolve an allowlisted verification command into an explicit executable + isolated argv array.
- * Zero arbitrary shell interpolation is permitted.
+ * Enforces privileged FixtureRegistry authorization when container isolation is unavailable.
  */
-export function resolveApprovedCommand(commandId, { workspaceRoot, targetFile, nodeRuntime }) {
+export function resolveApprovedCommand(
+  commandId,
+  {
+    workspaceRoot,
+    targetFile,
+    nodeRuntime,
+    fixtureRegistry = defaultFixtureRegistry,
+    allowTestOverride = false,
+  },
+) {
   const safeRoot = canonicalizeWorkspaceRoot(workspaceRoot);
   const runtime = nodeRuntime ?? discoverTrustedNodeRuntime();
 
@@ -40,6 +106,15 @@ export function resolveApprovedCommand(commandId, { workspaceRoot, targetFile, n
     throw new ProviderError(
       `Node.js ${runtime.version} lacks --permission isolation. Upgrade Node.js to >= 22.`,
       { provider: 'verification', code: 'verification_isolation_unavailable' },
+    );
+  }
+
+  // Test-only override is strictly inaccessible in production.
+  const testOnlyBypass = process.env.VITEST === 'true' && allowTestOverride === true;
+  if (!testOnlyBypass && !fixtureRegistry.isRegistered(safeRoot)) {
+    throw new ProviderError(
+      'Verification blocked: OS/container sandbox is unavailable and workspace is not a privileged registered disposable fixture.',
+      { provider: 'verification', code: 'verification_isolation_insufficient' },
     );
   }
 
@@ -126,18 +201,46 @@ function buildMinimalIsolatedEnv(exePath) {
 
 /**
  * Execute an approved deterministic verification command in an isolated Node.js --permission boundary
- * (`shell: false`, stripped env, process-tree tracked) and return a validated, redacted VerificationResult.
+ * (`shell: false`, stripped env, per-run process-tree tracked) and return a validated, redacted VerificationResult.
  */
 export async function runApprovedVerification({
+  verificationSpecId = null,
   commandId,
   targetFile,
+  required = true,
   workspaceRoot,
+  workspaceId = null,
+  planRevision = 1,
+  taskRevision = 1,
   taskId = 'poc-task',
   runId = 'poc-run',
+  attempt = 1,
+  snapshotDigest = null,
   timeoutMs = 60_000,
   abortSignal,
+  fixtureRegistry = defaultFixtureRegistry,
+  allowTestOverride = false,
 }) {
-  const cmd = resolveApprovedCommand(commandId, { workspaceRoot, targetFile });
+  const cmd = resolveApprovedCommand(commandId, {
+    workspaceRoot,
+    targetFile,
+    fixtureRegistry,
+    allowTestOverride,
+  });
+  const specId = verificationSpecId ?? `${commandId}:${targetFile ?? '*'}`;
+  const specDigest = computeVerificationSpecDigest({
+    verificationSpecId: specId,
+    commandId,
+    args: cmd.args,
+    targetFile: targetFile ?? null,
+    required,
+    workspaceId,
+    planRevision,
+    taskRevision,
+    runId,
+    attempt,
+    snapshotDigest,
+  });
   const startedAt = Date.now();
 
   const outcome = await new Promise((resolve) => {
@@ -157,7 +260,10 @@ export async function runApprovedVerification({
     });
 
     if (child.pid) {
-      activeVerificationPids.add(child.pid);
+      if (!verificationPidsByRun.has(runId)) {
+        verificationPidsByRun.set(runId, new Set());
+      }
+      verificationPidsByRun.get(runId).add(child.pid);
     }
 
     const terminateTree = async (reasonFlag) => {
@@ -167,7 +273,12 @@ export async function runApprovedVerification({
       if (child.pid) {
         const res = await killProcessTree(child.pid);
         terminationVerified = res.terminationVerified;
-        activeVerificationPids.delete(child.pid);
+        if (res.terminationVerified) {
+          verificationPidsByRun.get(runId)?.delete(child.pid);
+          if ((verificationPidsByRun.get(runId)?.size ?? 0) === 0) {
+            verificationPidsByRun.delete(runId);
+          }
+        }
       }
       if (!settled) {
         settled = true;
@@ -210,7 +321,7 @@ export async function runApprovedVerification({
       }
     });
     child.on('error', (err) => {
-      if (child.pid) activeVerificationPids.delete(child.pid);
+      if (child.pid) verificationPidsByRun.get(runId)?.delete(child.pid);
       if (!settled) {
         settled = true;
         clearTimeout(timer);
@@ -226,7 +337,10 @@ export async function runApprovedVerification({
       }
     });
     child.on('close', (code) => {
-      if (child.pid) activeVerificationPids.delete(child.pid);
+      if (child.pid) verificationPidsByRun.get(runId)?.delete(child.pid);
+      if ((verificationPidsByRun.get(runId)?.size ?? 0) === 0) {
+        verificationPidsByRun.delete(runId);
+      }
       if (!settled) {
         settled = true;
         clearTimeout(timer);
@@ -243,7 +357,7 @@ export async function runApprovedVerification({
     });
   });
 
-  if (outcome.canceled && !outcome.terminationVerified) {
+  if ((outcome.canceled || outcome.timedOut) && !outcome.terminationVerified) {
     throw new ProviderError(
       'Verification process-tree termination could not be verified. Run marked blocked.',
       { provider: 'verification', code: 'termination_unverified' },
@@ -254,7 +368,7 @@ export async function runApprovedVerification({
   const stdoutExcerpt = redactSensitiveText(outcome.stdout.slice(0, MAX_EXCERPT_BYTES));
   const stderrExcerpt = redactSensitiveText(outcome.stderr.slice(0, MAX_EXCERPT_BYTES));
 
-  return VerificationResultSchema.parse({
+  const parsed = VerificationResultSchema.parse({
     schemaVersion: TASK_CONTRACT_VERSION,
     verificationId: crypto.randomUUID(),
     taskId,
@@ -270,4 +384,11 @@ export async function runApprovedVerification({
     stderrExcerpt,
     verifiedAt: new Date().toISOString(),
   });
+
+  return {
+    ...parsed,
+    verificationSpecId: specId,
+    specDigest,
+    snapshotDigest,
+  };
 }

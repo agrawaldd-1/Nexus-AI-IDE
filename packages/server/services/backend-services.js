@@ -3,6 +3,19 @@ import { ConversationStore } from '../../core/chat/conversation-store.js';
 import { ChatService } from '../../core/chat/chat-service.js';
 import { ApprovalService } from '../../core/permissions/approval-service.js';
 import { DesktopTaskService } from '../../core/orchestrator/desktop-task-service.js';
+import { TaskQueue } from '../../core/orchestrator/task-queue.js';
+import { AgentProtocolBus } from '../../core/orchestrator/agent-protocol.js';
+import { AutonomousWorkflowEngine } from '../../core/orchestrator/autonomous-workflow-engine.js';
+import { VerificationAdapterRegistry } from '../../core/verification/adapter-registry.js';
+import { ReviewEngine } from '../../core/orchestrator/review-engine.js';
+import { SupervisorSwitchService } from '../../core/orchestrator/supervisor-switch-service.js';
+import { NexusDatabase } from '../../core/persistence/database.js';
+import { runMigrations } from '../../core/persistence/migrations.js';
+import { migrateLegacyJsonToSqlite } from '../../core/persistence/legacy-migrator.js';
+import { SqliteConversationStore } from '../../core/persistence/sqlite-conversation-store.js';
+import { PlanService } from '../../core/planning/plan-service.js';
+import { ProjectMemoryService } from '../../core/memory/project-memory-service.js';
+import { MemoryExportService } from '../../core/memory/memory-export-service.js';
 import { SettingsPatchSchema } from '../schemas/api-schemas.js';
 
 /**
@@ -16,15 +29,26 @@ import { SettingsPatchSchema } from '../schemas/api-schemas.js';
  */
 export function createBackendServices(opts) {
   const { eventHub, providerDeps = {}, stateStore, workspaceService } = opts;
+  const db = opts.db ?? new NexusDatabase(opts.dbPath);
+  runMigrations(db);
+  if (!opts.skipLegacyMigration) {
+    migrateLegacyJsonToSqlite(db, opts.legacyPaths);
+  }
+
   const providerManager = new ProviderManager(providerDeps);
-  const conversationStore = opts.conversationStore ?? new ConversationStore();
+  const memoryService = new ProjectMemoryService(db);
+  const planService = new PlanService({ db, memoryService });
+  const memoryExportService = new MemoryExportService({ db, memoryService, planService });
+  const conversationStore = opts.conversationStore ?? new SqliteConversationStore(db);
   const chatService = new ChatService({
     providerManager,
     conversationStore,
     eventHub,
     workspaceService,
   });
-  const approvalService = opts.approvalService ?? new ApprovalService({ eventHub });
+  const approvalService = opts.approvalService ?? new ApprovalService({ eventHub, db });
+  const verificationAdapterRegistry = new VerificationAdapterRegistry();
+  const reviewEngine = new ReviewEngine({ db, adapterRegistry: verificationAdapterRegistry });
   const desktopTaskService =
     opts.desktopTaskService ??
     new DesktopTaskService({
@@ -33,7 +57,29 @@ export function createBackendServices(opts) {
       eventHub,
       workspaceService,
       runsDir: opts.runsDir,
+      db,
+      reviewEngine,
+      adapterRegistry: verificationAdapterRegistry,
     });
+  const taskQueue = new TaskQueue({ db, planService });
+  const protocolBus = new AgentProtocolBus({ db, eventHub });
+  const supervisorSwitchService = new SupervisorSwitchService({
+    db,
+    providerManager,
+    taskQueue,
+    desktopTaskService,
+    memoryService,
+  });
+  const workflowEngine = new AutonomousWorkflowEngine({
+    db,
+    planService,
+    memoryService,
+    taskQueue,
+    protocolBus,
+    desktopTaskService,
+    approvalService,
+    eventHub,
+  });
 
   let settings = {
     theme: 'dark',
@@ -141,11 +187,21 @@ export function createBackendServices(opts) {
   }
 
   return {
+    db,
     providerManager,
     conversationStore,
     chatService,
     approvalService,
     desktopTaskService,
+    taskQueue,
+    protocolBus,
+    verificationAdapterRegistry,
+    reviewEngine,
+    supervisorSwitchService,
+    workflowEngine,
+    planService,
+    memoryService,
+    memoryExportService,
     getProvidersStatus,
     getArchitecture,
     getSettings,
