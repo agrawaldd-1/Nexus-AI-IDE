@@ -60,4 +60,9 @@ contextBridge.exposeInMainWorld('nexus', {
   cancelRun: (runId) => ipcRenderer.invoke('nexus:run-cancel', { runId }),
   checkpointRun: (runId, approvalId) =>
     ipcRenderer.invoke('nexus:run-checkpoint', { runId, approvalId }),
+
+  // Phase 7: Plan approval & .nexus/ memory export
+  approvePlanRevision: (planId, revision) =>
+    ipcRenderer.invoke('nexus:plan-approve', { planId, revision }),
+  exportProjectMemory: () => ipcRenderer.invoke('nexus:memory-export'),
 });

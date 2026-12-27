@@ -39,6 +39,10 @@ export function createApp(opts) {
     stateStore: opts.stateStore,
     workspaceService: opts.workspaceService,
     conversationStore: opts.conversationStore,
+    db: opts.db,
+    dbPath: opts.dbPath,
+    skipLegacyMigration: opts.skipLegacyMigration,
+    runsDir: opts.runsDir,
   });
 
   app.disable('x-powered-by');
@@ -337,6 +341,118 @@ export function createApp(opts) {
     res.json({
       approvals: services.approvalService.listApprovals({ workspaceId, status }),
     });
+  });
+
+  // Phase 7: Projects, Plans, Revisions, Dependencies, Memory & Context Preview
+  app.get('/api/projects', (_req, res) => {
+    res.json({ projects: services.planService.listProjects() });
+  });
+
+  app.get('/api/projects/:projectId', (req, res) => {
+    const project = services.planService.getProject(req.params.projectId);
+    if (!project) {
+      res.status(404).json({ error: { code: 'not_found', message: 'Project not found.' } });
+      return;
+    }
+    res.json({ project });
+  });
+
+  app.get('/api/projects/:projectId/plan', (req, res) => {
+    const details = services.planService.getActivePlanForProject(req.params.projectId);
+    res.json(details ?? { plan: null, revisions: [], phases: [], tasks: [] });
+  });
+
+  app.post('/api/projects/:projectId/plans/propose', async (req, res, next) => {
+    try {
+      const { goalPrompt, projectName, workspacePath, supervisorId = 'chatgpt', model, proposal } =
+        req.body ?? {};
+      const activeWs = services.desktopTaskService.workspaceService?.activeWorkspace;
+      const wsPath = activeWs?.path ?? workspacePath;
+      if (!wsPath) {
+        res.status(403).json({
+          error: { code: 'workspace_required', message: 'Open an approved workspace first.' },
+        });
+        return;
+      }
+      if (proposal) {
+        const draft = services.planService.saveDraftPlan({
+          projectId: req.params.projectId,
+          projectName: projectName || activeWs?.name || 'Nexus Project',
+          workspacePath: wsPath,
+          proposal,
+        });
+        res.status(201).json(draft);
+        return;
+      }
+      const supAdapter = services.providerManager.getAdapter(supervisorId);
+      if (!supAdapter) {
+        res.status(400).json({
+          error: { code: 'provider_unavailable', message: `Supervisor "${supervisorId}" unavailable.` },
+        });
+        return;
+      }
+      const draft = await services.planService.proposePlanWithSupervisor({
+        projectId: req.params.projectId,
+        projectName: projectName || activeWs?.name || 'Nexus Project',
+        workspacePath: wsPath,
+        goalPrompt: String(goalPrompt || '').trim(),
+        supervisorAdapter: supAdapter,
+        model,
+      });
+      res.status(201).json(draft);
+    } catch (err) {
+      if (err?.name === 'ZodError' || err?.code?.includes('dependency') || err?.code === 'duplicate_task_id') {
+        err.status = 400;
+      }
+      next(err);
+    }
+  });
+
+  app.get('/api/projects/:projectId/plan-revisions', (req, res) => {
+    res.json({ revisions: services.planService.listPlanRevisions(req.params.projectId) });
+  });
+
+  app.get('/api/plans/:planId/tasks', (req, res) => {
+    const details = services.planService.getPlanDetails(req.params.planId);
+    if (!details) {
+      res.status(404).json({ error: { code: 'not_found', message: 'Plan not found.' } });
+      return;
+    }
+    res.json({ tasks: details.tasks, phases: details.phases });
+  });
+
+  app.get('/api/tasks/:taskId/dependencies', (req, res) => {
+    res.json({ dependencies: services.planService.getTaskDependencies(req.params.taskId) });
+  });
+
+  app.get('/api/projects/:projectId/memory', (req, res) => {
+    const category = typeof req.query?.category === 'string' ? req.query.category : undefined;
+    const search = typeof req.query?.search === 'string' ? req.query.search : undefined;
+    res.json({
+      entries: services.memoryService.listMemory(req.params.projectId, { category, search }),
+    });
+  });
+
+  app.get('/api/projects/:projectId/history', (req, res) => {
+    const runs = services.db
+      .prepare('SELECT * FROM runs WHERE project_id = ? ORDER BY started_at DESC LIMIT 50')
+      .all(req.params.projectId);
+    res.json({ runs });
+  });
+
+  app.get('/api/projects/:projectId/context-preview', (req, res, next) => {
+    try {
+      const taskId = typeof req.query?.taskId === 'string' ? req.query.taskId : null;
+      const activeWs = services.desktopTaskService.workspaceService?.activeWorkspace;
+      const bundle = services.memoryService.buildTaskContextBundle({
+        projectId: req.params.projectId,
+        taskId,
+        workspaceRoot: activeWs?.id === req.params.projectId ? activeWs.path : null,
+      });
+      res.json(bundle);
+    } catch (err) {
+      next(err);
+    }
   });
 
   app.get('/api/settings', (_req, res) => {

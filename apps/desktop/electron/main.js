@@ -46,6 +46,11 @@ async function shutdownGracefully() {
   } catch {
     // Ignore.
   }
+  try {
+    backend?.services?.db?.close?.();
+  } catch {
+    // Ignore.
+  }
 }
 
 function applyCspHeader(devMode, devOrigin) {

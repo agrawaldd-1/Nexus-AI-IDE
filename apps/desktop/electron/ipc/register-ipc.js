@@ -531,4 +531,63 @@ export function registerIpcHandlers({
     const { runId, approvalId } = RunVerifyIpcSchema.parse(rawInput);
     return backend.services.desktopTaskService.createTaskCheckpoint({ runId, approvalId });
   });
+
+  // Phase 7: Privileged Plan Activation & .nexus/ Project Memory Export
+  const PlanApproveIpcSchema = z.object({
+    planId: z.string().min(1),
+    revision: z.number().int().min(1),
+  });
+
+  ipcMain.handle('nexus:plan-approve', async (event, rawInput) => {
+    verify(event);
+    const { planId, revision } = PlanApproveIpcSchema.parse(rawInput);
+    const win = getWindow?.();
+    const res = await dialog.showMessageBox(win ?? undefined, {
+      type: 'question',
+      buttons: ['Cancel', 'Approve Plan'],
+      defaultId: 0,
+      cancelId: 0,
+      noLink: true,
+      title: 'Nexus AI IDE — Approve Project Plan',
+      message: `Approve and activate plan ${planId} (Revision ${revision})?`,
+      detail: 'Approved revisions become immutable and materialize project tasks and dependencies.',
+    });
+    if (res.response !== 1) {
+      throw new Error('Plan approval canceled by owner.');
+    }
+    return backend.services.planService.approvePlanRevision({
+      planId,
+      revision,
+      privilegedCaller: true,
+      ownerConfirmed: true,
+    });
+  });
+
+  ipcMain.handle('nexus:memory-export', async (event) => {
+    verify(event);
+    const active = workspaceService.activeWorkspace;
+    if (!active) {
+      throw new Error('No active workspace open.');
+    }
+    const win = getWindow?.();
+    const res = await dialog.showMessageBox(win ?? undefined, {
+      type: 'question',
+      buttons: ['Cancel', 'Export .nexus/'],
+      defaultId: 0,
+      cancelId: 0,
+      noLink: true,
+      title: 'Nexus AI IDE — Export Project Memory',
+      message: `Export non-secret project memory into ${active.name}/.nexus/?`,
+      detail: 'Credentials and private tokens are never exported.',
+    });
+    if (res.response !== 1) {
+      throw new Error('Project memory export canceled by owner.');
+    }
+    return backend.services.memoryExportService.exportProjectMemory({
+      projectId: active.id,
+      workspaceRoot: active.path,
+      privilegedCaller: true,
+      ownerConfirmed: true,
+    });
+  });
 }

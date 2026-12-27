@@ -78,4 +78,14 @@ export const desktopApi = {
   reviewRun: (runId) => getBridge().reviewRun(runId),
   cancelTaskRun: (runId) => getBridge().cancelRun(runId),
   checkpointRun: (runId, approvalId) => getBridge().checkpointRun(runId, approvalId),
+
+  // Phase 7: Projects, Plans, Dependencies, Memory & Exports
+  getProjectPlan: (projectId) =>
+    getBridge().apiRequest('GET', `/api/projects/${encodeURIComponent(projectId)}/plan`),
+  proposeProjectPlan: (projectId, payload) =>
+    getBridge().apiRequest('POST', `/api/projects/${encodeURIComponent(projectId)}/plans/propose`, payload),
+  approvePlanRevision: (planId, revision) => getBridge().approvePlanRevision(planId, revision),
+  getProjectMemory: (projectId, query) =>
+    getBridge().apiRequest('GET', `/api/projects/${encodeURIComponent(projectId)}/memory`, undefined, query),
+  exportProjectMemory: () => getBridge().exportProjectMemory(),
 };

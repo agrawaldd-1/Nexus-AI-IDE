@@ -3,6 +3,13 @@ import { ConversationStore } from '../../core/chat/conversation-store.js';
 import { ChatService } from '../../core/chat/chat-service.js';
 import { ApprovalService } from '../../core/permissions/approval-service.js';
 import { DesktopTaskService } from '../../core/orchestrator/desktop-task-service.js';
+import { NexusDatabase } from '../../core/persistence/database.js';
+import { runMigrations } from '../../core/persistence/migrations.js';
+import { migrateLegacyJsonToSqlite } from '../../core/persistence/legacy-migrator.js';
+import { SqliteConversationStore } from '../../core/persistence/sqlite-conversation-store.js';
+import { PlanService } from '../../core/planning/plan-service.js';
+import { ProjectMemoryService } from '../../core/memory/project-memory-service.js';
+import { MemoryExportService } from '../../core/memory/memory-export-service.js';
 import { SettingsPatchSchema } from '../schemas/api-schemas.js';
 
 /**
@@ -16,8 +23,17 @@ import { SettingsPatchSchema } from '../schemas/api-schemas.js';
  */
 export function createBackendServices(opts) {
   const { eventHub, providerDeps = {}, stateStore, workspaceService } = opts;
+  const db = opts.db ?? new NexusDatabase(opts.dbPath);
+  runMigrations(db);
+  if (!opts.skipLegacyMigration) {
+    migrateLegacyJsonToSqlite(db, opts.legacyPaths);
+  }
+
   const providerManager = new ProviderManager(providerDeps);
-  const conversationStore = opts.conversationStore ?? new ConversationStore();
+  const memoryService = new ProjectMemoryService(db);
+  const planService = new PlanService({ db, memoryService });
+  const memoryExportService = new MemoryExportService({ db, memoryService, planService });
+  const conversationStore = opts.conversationStore ?? new SqliteConversationStore(db);
   const chatService = new ChatService({
     providerManager,
     conversationStore,
@@ -141,11 +157,15 @@ export function createBackendServices(opts) {
   }
 
   return {
+    db,
     providerManager,
     conversationStore,
     chatService,
     approvalService,
     desktopTaskService,
+    planService,
+    memoryService,
+    memoryExportService,
     getProvidersStatus,
     getArchitecture,
     getSettings,
