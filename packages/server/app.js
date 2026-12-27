@@ -63,8 +63,8 @@ export function createApp(opts) {
   app.get('/api/app/info', (_req, res) => {
     res.json({
       name: 'Nexus AI IDE',
-      version: opts.appVersion ?? '0.2.0',
-      phase: 'phase-5',
+      version: opts.appVersion ?? '0.2.0-beta.1',
+      phase: 'phase-14',
       capabilities: {
         mockRuns: true,
         liveWorkspaceEditor: true,

@@ -1,10 +1,11 @@
 {
   "name": "nexus-ai-ide",
-  "version": "0.2.0",
+  "version": "0.2.0-beta.1",
   "private": true,
   "type": "module",
   "main": "apps/desktop/electron/main.js",
   "description": "Local-first, subscription-powered multi-agent AI IDE",
+  "author": "Darshan Agrawal",
   "engines": {
     "node": ">=22.12.0"
   },
@@ -15,7 +16,43 @@
     "poc:phase2": "node tools/poc/phase2-dual-agent.js",
     "desktop:build": "vite build --config apps/desktop/vite.config.js",
     "desktop:dev": "vite --config apps/desktop/vite.config.js",
-    "desktop:start": "electron apps/desktop/electron/main.js"
+    "desktop:start": "electron apps/desktop/electron/main.js",
+    "desktop:pack": "electron-builder --win --x64"
+  },
+  "build": {
+    "appId": "com.nexus.ai.ide",
+    "productName": "Nexus AI IDE",
+    "npmRebuild": false,
+    "directories": {
+      "output": "release"
+    },
+    "files": [
+      "apps/desktop/electron/**/*",
+      "apps/desktop/dist/**/*",
+      "packages/**/*",
+      "package.json",
+      "!**/*.sqlite*",
+      "!**/.env*",
+      "!**/tests/**",
+      "!**/tools/**"
+    ],
+    "asar": true,
+    "asarUnpack": [
+      "node_modules/node-pty/**/*"
+    ],
+    "win": {
+      "target": [
+        "nsis",
+        "dir"
+      ],
+      "artifactName": "Nexus-AI-IDE-Setup-${version}.${ext}"
+    },
+    "nsis": {
+      "oneClick": false,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true
+    }
   },
   "dependencies": {
     "@xterm/addon-fit": "^0.11.0",

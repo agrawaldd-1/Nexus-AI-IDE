@@ -114,6 +114,7 @@ async function bootstrap() {
   try {
     backend = await startServer({
       allowedOrigins: isDev ? [devOrigin] : [],
+      appVersion: app.getVersion(),
       stateStore,
       workspaceService,
     });
