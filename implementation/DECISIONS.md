@@ -162,3 +162,13 @@ All Phase 0 decisions recorded on **2026-12-26**.
 ## ADR-013: `VerificationAdapterRegistry`, `ReviewEngine` & Honest `GeminiSupervisorAdapter` (Phase 9)
 - **Context:** Supervisors must not override failed tests, stale evidence, or acceptance-test weakening, and Gemini must only be enabled via an official authorized runtime.
 - **Decision:** Enforce deterministic completion gates in `ReviewEngine`, detect `.skip` / deleted assertions in `VerificationAdapterRegistry`, and implement `GeminiSupervisorAdapter` using `where.exe gemini` discovery — reporting `unavailable` when no official CLI/runtime is installed on the host.
+
+
+## Phase 10–14 Architectural Decisions (2026-12-27)
+
+- **ADR-10-01 (`node-pty` + `@xterm/xterm`):** Selected `node-pty@1.1.0` with prebuilt Windows ConPTY/WinPTY binaries (`npmRebuild: false` + `asarUnpack: ["node_modules/node-pty/**/*"]`) to avoid requiring MSVC Build Tools / Python on the host while keeping manual terminals strictly isolated from AI verification.
+- **ADR-10-02 (`CheckpointService`):** Implemented Git-backed workspace checkpoints (`refs/nexus-checkpoints/*` / stash-based) so autonomous runs and manual refactors can be previewed and restored safely without altering main branch history.
+- **ADR-11-01 (`ExecutionPolicyService` & SQLite v3):** Persisted per-project `execution_policies` and `execution_budgets` in SQLite (`nexus.db`) Migration v3; opt-in `AUTONOMOUS` mode requires privileged `nexus:policy-approve` confirmation and enforces server-side task, correction, runtime, and cost budgets.
+- **ADR-12-01 (`SecurityAuditService`):** Added live `GET /api/security/audit` reporting real runtime posture (loopback binding, DPAPI storage, `BLOCKED_ISOLATION_UNAVAILABLE` when Docker is absent, and zero paid API fallbacks).
+- **ADR-13-01 (`ClaudeSupervisorAdapter` & `AssetStudioService`):** Registered `ClaudeSupervisorAdapter` using `where.exe claude` fail-closed discovery (`unavailable` when absent); `AssetStudioService` validates uploads and rejects executable MIME types/extensions.
+- **ADR-14-01 (`electron-builder` Beta Packaging):** Configured `electron-builder --win --x64` for `0.2.0-beta.1` (`BETA_RELEASE` / `DESKTOP_PREVIEW`, unsigned NSIS installer), wiring `app.getVersion()` from Electron `main.js` into `/api/app/info`.
